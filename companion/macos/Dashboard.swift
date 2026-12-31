@@ -5,14 +5,21 @@ struct Dashboard: View {
     let welcome: Bool
     @State private var copied = ""
 
-    private var signInHint: String {
-        if companion.signing {
+    private var sessionHint: String {
+        switch companion.session {
+        case .signing:
             return "If the page stays blank, press ⌘R in the browser. After signing in, leave it open and choose Finish Sign-In here within five minutes."
+        case .verified:
+            return "You’re signed in to D&D Beyond on this Mac."
+        case .saved:
+            return "Your session is saved on this Mac. Choose Verify Session in Settings to check it."
+        case .signOutFailed:
+            return "Mysterium couldn’t remove the saved session. Try signing out again."
+        case .missing, .failed:
+            return "Complete the login in your browser. Keep it open, then return here and choose Finish Sign-In."
+        default:
+            return companion.running ? companion.session.rawValue : companion.state
         }
-        if companion.session == "Session saved" || companion.session == "Session verified" {
-            return "Your session is stored on this Mac. Open Settings to verify or forget the session."
-        }
-        return "Complete the login in your browser. Keep it open, then return here and choose Finish Sign-In."
     }
 
     var body: some View {
@@ -50,14 +57,24 @@ struct Dashboard: View {
                         Button("Continue", action: companion.continueSetup).buttonStyle(.borderedProminent)
                     }
                 } else {
-                    section("1", "Sign in to D&D Beyond") {
-                        Text(signInHint).foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            Button(companion.signing ? "Finish Sign-In" : "Sign In…", action: companion.login)
-                                .buttonStyle(.borderedProminent)
-                                .disabled(!companion.running || (companion.busy && !companion.signing))
-                            if companion.running && !companion.signing {
-                                Text(companion.session).font(.callout)
+                    section("1", companion.session.offersSignIn || companion.signing ? "Sign in to D&D Beyond" : "D&D Beyond account") {
+                        Text(sessionHint).foregroundStyle(.secondary)
+                        if companion.running {
+                            HStack(spacing: 12) {
+                                if companion.session.offersSignOut {
+                                    Button("Sign Out…", action: companion.signOut)
+                                } else if companion.session.offersSignIn || companion.signing {
+                                    Button(companion.signing ? "Finish Sign-In" : "Sign In…", action: companion.login)
+                                        .buttonStyle(.borderedProminent)
+                                }
+                                if !companion.busy && companion.session != .unchecked {
+                                    if companion.session == .verified {
+                                        Label(companion.session.rawValue, systemImage: "checkmark.circle.fill")
+                                            .foregroundStyle(.green).font(.callout)
+                                    } else {
+                                        Text(companion.session.rawValue).font(.callout)
+                                    }
+                                }
                             }
                         }
                     }
@@ -135,9 +152,9 @@ struct Dashboard: View {
 
     private var settings: some View {
         Menu {
-            if companion.running {
+            if companion.running && companion.hasSavedSession {
                 Button("Verify Session", action: companion.verify).disabled(companion.busy)
-                Button("Forget Session…", action: companion.forget).disabled(companion.busy)
+                Button("Sign Out…", action: companion.signOut).disabled(companion.busy)
             }
             if companion.http {
                 Button("Change Port…", action: companion.changePort).disabled(companion.busy)

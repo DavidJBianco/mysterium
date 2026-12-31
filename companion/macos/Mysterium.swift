@@ -1,6 +1,29 @@
 import AppKit
 import SwiftUI
 
+enum SessionStatus: String {
+    case unchecked = "Session unchecked"
+    case missing = "Sign-in required"
+    case opening = "Opening browser…"
+    case signing = "Waiting for browser sign-in"
+    case checking = "Checking session…"
+    case saved = "Session saved"
+    case verified = "Session verified"
+    case failed = "Verification failed · sign in again"
+    case signingOut = "Signing out…"
+    case signOutFailed = "Couldn’t sign out"
+
+    var busy: Bool {
+        self == .opening || self == .signing || self == .checking || self == .signingOut
+    }
+
+    var offersSignOut: Bool {
+        self == .saved || self == .verified || self == .signOutFailed
+    }
+
+    var offersSignIn: Bool { self == .missing || self == .failed }
+}
+
 #if !MENU_CHECK
 @main
 #endif
@@ -39,10 +62,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     private var restarting = false
     @Published private(set) var needsKeychain = false
     @Published private(set) var state = "Stopped"
-    @Published private(set) var session = "Session unchecked"
+    @Published private(set) var session: SessionStatus = .unchecked
+    // A failed verification or replacement leaves any previous session on disk.
+    @Published private(set) var hasSavedSession = false
     @Published private(set) var running = false
-    @Published private(set) var busy = false
-    @Published private(set) var signing = false
+    var busy: Bool { session.busy }
+    var signing: Bool { session == .signing }
     @Published private(set) var clients = 0
     @Published private(set) var active = false
     @Published private(set) var http = false
@@ -206,11 +231,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         worker = nil
         input = nil
         running = false
-        busy = false
-        signing = false
+        hasSavedSession = false
         active = false
         clients = 0
-        session = "Session unchecked"
+        session = .unchecked
         state = process.terminationStatus == 0 ? "Stopped" : "Start failed · check port and permissions"
         if restarting { restarting = false; start() }
     }
@@ -220,15 +244,14 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         case "ready": running = true; state = "Running"
         case "active": active = true
         case "idle": active = false
-        case "opening": busy = true; session = "Opening browser…"
-        case "signing": signing = true; session = "Waiting for browser sign-in"
-        case "checking": signing = false; busy = true; session = "Checking session…"
-        case "saved": session = "Session saved"
-        case "missing": session = "Sign-in required"
-        case "verified": busy = false; signing = false; session = "Session verified"
-        case "failed", "forgetFailed":
-            busy = false; signing = false
-            session = event == "failed" ? "Verification failed · sign in again" : "Couldn’t remove session"
+        case "opening": session = .opening
+        case "signing": session = .signing
+        case "checking": session = .checking
+        case "saved": hasSavedSession = true; session = .saved
+        case "missing": hasSavedSession = false; session = .missing
+        case "verified": hasSavedSession = true; session = .verified
+        case "failed": session = .failed
+        case "forgetFailed": session = .signOutFailed
         default:
             if event.hasPrefix("clients ") { clients = Int(event.dropFirst(8)) ?? 0 }
         }
@@ -251,11 +274,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         }
         if running {
             add("\(clients) clients · Browser " + (active ? "active" : "idle"))
-            add(session)
+            add(session.rawValue)
             menu.addItem(.separator())
-            add(signing ? "Finish Sign-In" : "Sign In to D&D Beyond…", #selector(login), signing || !busy)
-            add("Verify Session", #selector(verify), !busy)
-            add("Forget Session…", #selector(forget), !busy)
+            if session.offersSignIn || signing {
+                add(signing ? "Finish Sign-In" : "Sign In to D&D Beyond…", #selector(login))
+            }
+            if hasSavedSession {
+                add("Verify Session", #selector(verify), !busy)
+                add("Sign Out…", #selector(signOut), !busy)
+            }
         }
         menu.addItem(.separator())
         add("Copy Codex / ChatGPT Configuration", #selector(codex))
@@ -276,13 +303,20 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         add("Quit Mysterium", #selector(quit))
     }
 
-    private func send(_ command: String) {
-        do { try input?.write(contentsOf: Data((command + "\n").utf8)) }
-        catch { state = "Connection lost" }
+    @discardableResult
+    private func send(_ command: String) -> Bool {
+        guard let input else { return false }
+        do {
+            try input.write(contentsOf: Data((command + "\n").utf8))
+            return true
+        } catch {
+            state = "Connection lost"
+            return false
+        }
     }
     @objc func login() {
         if signing { send("finish"); return }
-        guard running && !busy else { return }
+        guard running && session.offersSignIn else { return }
         let chrome = LoginBrowser.installedChrome(home: home)
         let dialog = NSAlert()
         dialog.messageText = "Sign in to D&D Beyond"
@@ -300,9 +334,23 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             send("login")
         }
     }
-    @objc func verify() { send("verify") }
-    @objc func forget() {
-        if alert("Forget this Mac’s session?", "Disconnects clients and removes the saved session. Your D&D Beyond login elsewhere is unaffected.", confirm: "Forget") { send("forget") }
+    @objc func verify() {
+        guard running && hasSavedSession && !busy else { return }
+        if send("verify") { session = .checking }
+    }
+
+    @objc func signOut() {
+        requestSignOut {
+            alert("Sign out of Mysterium on this Mac?",
+                  "This removes the saved session and disconnects all Mysterium clients. You’ll stay signed in to D&D Beyond in your browser.",
+                  confirm: "Sign Out")
+        }
+    }
+
+    func requestSignOut(confirm: () -> Bool) {
+        guard running && hasSavedSession && !busy && confirm() else { return }
+        // Only the worker's missing event confirms removal.
+        session = send("forget") ? .signingOut : .signOutFailed
     }
     @objc func toggleDock() {
         let show = !showInDock

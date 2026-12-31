@@ -58,10 +58,12 @@ The first copy owns the server until you choose **Quit Mysterium**.
 **Stop Server** leaves the menu and window available. Quit before switching
 between builds. Hover over the status row to check the running app’s path.
 
-**Session saved** means a locally valid session is present. **Verify Session**
-performs a read-only visit to D&D Beyond and reports the result. If it fails,
-check your connection and try signing in again. Never give a password,
-cookie, session file or HTTP token to a chat assistant.
+**Session saved** means Mysterium found a local session. Choose **Settings →
+Verify Session** to check it with a read-only visit to D&D Beyond. A successful
+check shows **Session verified**. Both states offer **Sign Out…** in the
+window and menu bar. If verification fails, **Sign In…** returns so you can
+try again. Never give a password, cookie, session file or HTTP token to a
+chat assistant.
 
 ## Connect an AI client
 
@@ -88,8 +90,8 @@ unexpected browser origins, and authenticates every HTTP request.
 Use a client compatible with the bundled SDK's session-based Streamable HTTP
 protocol (through revision 2025-11-25). Do not expose the port through a
 proxy or tunnel. Use **Change Port** if another program occupies the port.
-Changing HTTP settings restarts the server. Reconnect after restarts,
-successful sign-in or forgetting a session.
+Changing HTTP settings restarts the server. Reconnect after the server
+restarts or you sign in or out.
 
 ## Browser and account lifetime
 
@@ -110,7 +112,8 @@ successful sign-in or forgetting a session.
   `~/.config/mysterium/desktop/session.v1.enc`. macOS Keychain holds its
   random encryption key and a separate HTTP token. The app passes secrets
   to the worker over private pipes. It never imports the Docker volume.
-  **Forget Session** removes the encrypted file and disconnects clients.
+  Confirming **Sign Out…** removes the encrypted file and disconnects clients.
+  It leaves your regular browser session alone.
   Use the D&D Beyond account controls to revoke a server-side login.
 
 ## Build and test

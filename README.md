@@ -59,7 +59,8 @@ Multiple clients can use the same account concurrently. Each has a separate
 browser context. Mysterium closes idle contexts after one minute and quits
 Chromium when the last one closes. The app saves an encrypted session under
 `~/.config/mysterium/desktop/` and keeps the key in macOS Keychain.
-Choose **Forget Session** to remove the desktop login.
+With a saved or verified session, choose **Sign Out…** and confirm to remove
+the desktop login and disconnect Mysterium clients. Your browser stays signed in.
 
 ## Docker quickstart
 

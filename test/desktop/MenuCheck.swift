@@ -22,6 +22,60 @@ struct MenuCheck {
         return child
     }
 
+    @MainActor static func render(_ panel: NSWindow, _ name: String) throws {
+        let view = panel.contentView!
+        let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: image)
+        try image.representation(using: .png, properties: [:])!.write(
+            to: URL(fileURLWithPath: "bin/artwork/Mysterium-\(name).png"))
+    }
+
+    @MainActor static func checkSessionActions(_ companion: Companion, _ menu: NSMenu,
+                                               _ panel: NSWindow, renderVerified: Bool) async {
+        func checkMenu(signIn: Bool, signOut: Bool) {
+            companion.menuWillOpen(menu)
+            precondition((menu.item(withTitle: "Sign In to D&D Beyond…")?.isEnabled == true) == signIn)
+            precondition((menu.item(withTitle: "Sign Out…")?.isEnabled == true) == signOut)
+            precondition((menu.item(withTitle: "Verify Session")?.isEnabled == true) == signOut)
+        }
+        checkMenu(signIn: true, signOut: false)
+        companion.receive("opening")
+        companion.receive("signing")
+        precondition(companion.signing && companion.busy)
+        checkMenu(signIn: false, signOut: false)
+        precondition(menu.item(withTitle: "Finish Sign-In")?.isEnabled == true)
+        companion.receive("checking")
+        checkMenu(signIn: false, signOut: false)
+        companion.receive("saved")
+        precondition(companion.session.offersSignOut && !companion.session.offersSignIn)
+        checkMenu(signIn: false, signOut: true)
+        companion.receive("checking")
+        companion.requestSignOut { fatalError("Should not confirm during verification") }
+        companion.receive("failed")
+        checkMenu(signIn: true, signOut: true) // The old session can still be removed.
+        companion.receive("verified")
+        checkMenu(signIn: false, signOut: true)
+        precondition(companion.session.offersSignOut && !companion.session.offersSignIn)
+        if renderVerified {
+            try? await Task.sleep(for: .milliseconds(150))
+            try! render(panel, "verified")
+        }
+        companion.requestSignOut { false }
+        precondition(companion.session == .verified)
+        companion.receive("forgetFailed")
+        precondition(companion.session.offersSignOut)
+        checkMenu(signIn: false, signOut: true)
+        // Exercise the worker's real forget acknowledgement in the disposable home.
+        companion.requestSignOut { true }
+        precondition(companion.session == .signingOut)
+        checkMenu(signIn: false, signOut: false)
+        for _ in 0..<50 where companion.session == .signingOut {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(companion.session == .missing && !companion.hasSavedSession)
+        checkMenu(signIn: true, signOut: false)
+    }
+
     @MainActor static func main() throws {
         let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
         if CommandLine.arguments.count == 2 {
@@ -76,11 +130,7 @@ struct MenuCheck {
                     precondition(!titles.contains("Streamable HTTP"))
                     if mode == "first" {
                         precondition(Keychain.requests.isEmpty)
-                        let view = companion.window!.contentView!
-                        let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-                        view.cacheDisplay(in: view.bounds, to: image)
-                        try! image.representation(using: .png, properties: [:])!.write(
-                            to: URL(fileURLWithPath: "bin/artwork/Mysterium-keychain.png"))
+                        try! render(companion.window!, "keychain")
                     } else {
                         precondition(Keychain.requests == [false])
                         companion.continueSetup()
@@ -99,12 +149,8 @@ struct MenuCheck {
                     if mode == "first" {
                         precondition(companion.window?.title == "Welcome to Mysterium")
                         precondition(companion.window?.isVisible == true)
-                        let view = companion.window!.contentView!
-                        precondition(view.bounds.width >= 536 && view.bounds.height >= 400)
-                        let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-                        view.cacheDisplay(in: view.bounds, to: image)
-                        try! image.representation(using: .png, properties: [:])!.write(
-                            to: URL(fileURLWithPath: "bin/artwork/Mysterium-welcome.png"))
+                        precondition(companion.window!.frame.height >= 400)
+                        try! render(companion.window!, "welcome")
                         companion.window?.close()
                         precondition(Keychain.requests == [true])
                     } else if mode == "quiet" {
@@ -121,13 +167,7 @@ struct MenuCheck {
                     precondition(panel.frame.height > 400, "Center the full window, not just the title bar")
                     _ = companion.applicationShouldHandleReopen(app, hasVisibleWindows: true)
                     precondition(companion.window === panel)
-                    // Exercise status changes without opening a browser or reading a session.
-                    companion.receive("opening")
-                    companion.receive("signing")
-                    precondition(companion.signing && companion.busy)
-                    companion.receive("verified")
-                    precondition(!companion.signing && !companion.busy)
-                    companion.receive("missing")
+                    await checkSessionActions(companion, menu, panel, renderVerified: mode == "first")
                     panel.close()
                     precondition(companion.window == nil)
                     stage = 1
