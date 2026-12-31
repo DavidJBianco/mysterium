@@ -31,7 +31,8 @@ This regenerates the committed TypeScript output, builds
 is needed. Override the local image tag with `make build IMAGE=example:tag`;
 the selected tag is embedded as the helper's default administration image.
 
-The image installs the Chromium version matched to the locked Playwright
+The build and runtime images both use Node.js 22. The runtime image
+installs the Chromium version matched to the locked Playwright
 dependency and runs the MCP server over standard input/output under Xvfb. The
 runtime process uses the unprivileged `mcp` user (UID 10001).
 

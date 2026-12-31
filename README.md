@@ -380,7 +380,8 @@ account controls if you need to revoke it.
 
 ## Development and verification
 
-Run `make test` for the offline host, MCP and synthetic Chromium suites.
+Use Node.js 22.12 or newer. Run `make test` for the offline host, MCP and
+synthetic Chromium suites.
 This works without Docker and never reads a saved D&D Beyond session.
 See [desktop builds and tests](DESKTOP.md#build-and-test) for the macOS app.
 
