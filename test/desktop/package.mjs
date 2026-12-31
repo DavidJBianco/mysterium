@@ -21,6 +21,16 @@ const node = join(root, "MacOS/node");
 const cwd = join(root, "Resources");
 const env = { PATH: "/usr/bin:/bin", PLAYWRIGHT_BROWSERS_PATH: join(cwd, "browsers") };
 
+const metadata = JSON.parse(await readFile("package.json", "utf8"));
+
+test("the installed app retains the release label and numeric Apple versions", () => {
+  const plist = key => execFileSync("plutil", ["-extract", key, "raw", join(root, "Info.plist")],
+    { encoding: "utf8" }).trim();
+  assert.equal(plist("CFBundleShortVersionString"), metadata.version.split("-")[0]);
+  assert.equal(plist("CFBundleVersion"), String(metadata.macOSBuild));
+  assert.equal(plist("MysteriumVersion"), metadata.version);
+});
+
 test("the installed app executable launches its welcome window without signing in", async t => {
   const home = await mkdtemp("/tmp/mysterium-startup-");
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -88,6 +98,7 @@ test("packaged server and stdio relay run in a clean home with HTTP disabled", {
     const client = new Client({ name: "package-test", version: "1" });
     clients.push(client);
     await client.connect(new StdioClientTransport({ command: join(root, "MacOS/mysterium"), ...options }));
+    assert.equal(client.getServerVersion().version, metadata.version);
     assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), EXPECTED_TOOLS);
     const result = await client.callTool({ name: "mysterium_list_library", arguments: {} });
     assert.ok(result.isError);

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { chromium } from "playwright";
+import { releaseVersion } from "./release-version.mjs";
 
 // Pin a standalone runtime. Homebrew's node executable needs libraries on the build machine.
 const runtime = "node-v24.24.0-darwin-arm64";
@@ -36,6 +37,7 @@ try {
   for (const name of ["MysteriumMenu", "mysterium"]) await copyFile("bin/" + name, join(mac, name));
   const metadata = JSON.parse(await readFile("package.json"));
   const lock = JSON.parse(await readFile("package-lock.json"));
+  const { version, shortVersion, build } = releaseVersion(metadata, lock);
   const copy = (source, dest, filter) => cp(source, dest, { recursive: true, verbatimSymlinks: true, filter });
   for (const path of ["package.json", "LICENSE", "third_party"]) await copy(path, join(resources, path));
   await copy("dist", join(resources, "dist"), path => !path.endsWith(".map") && !path.endsWith(".d.ts"));
@@ -63,8 +65,9 @@ try {
 <key>CFBundleIconFile</key><string>Mysterium.icns</string>
 <key>CFBundleName</key><string>Mysterium</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>${metadata.version}</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>${shortVersion}</string>
+<key>CFBundleVersion</key><string>${build}</string>
+<key>MysteriumVersion</key><string>${version}</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 </dict></plist>\n`);

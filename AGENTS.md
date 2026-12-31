@@ -46,7 +46,8 @@ release requires all of the following before merge:
 
 1. Update `package.json` and `package-lock.json` to the intended Semantic
    Version. Patch versions are compatible fixes, minor versions are compatible
-   features, and major versions contain breaking changes.
+   features, and major versions contain breaking changes. Increment the positive
+   integer `macOSBuild` in `package.json` for every release, including prereleases.
 2. Open a `dev` to `main` pull request and use its release checklist.
 3. Pass every required GitHub CI job. GitHub CI is strictly offline: it may use
    mocks, synthetic fixtures, local browser pages, and native installer checks, but
@@ -62,8 +63,11 @@ release requires all of the following before merge:
    the release workflow compares the release commit with its first parent.
 
 After the release PR merges, automation may tag that exact `main` commit as
-`vX.Y.Z`, create the GitHub Release, attach the verified macOS disk image,
-its SHA-256 checksum and the license. Release automation must
+`v<version>`, create the GitHub Release and attach the verified macOS disk image,
+its SHA-256 checksum and the license. Prereleases such as `v2.0.0-alpha.1` use
+the same gates and must be marked as prereleases without changing Latest.
+Provide release notes in `releases/v<version>.md` when migration instructions
+are needed. Otherwise the workflow generates notes. Release automation must
 not create a version-bump commit or otherwise modify `main`.
 
 ## Repository map
