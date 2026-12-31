@@ -29,7 +29,7 @@ release plan or pull request.
   detection, character listing/retrieval, character download to a temporary
   path, campaign listing/retrieval, navigation/current-page retrieval, search,
   library listing, and sourcebook reading.
-- [x] Decide and document safe live coverage for the host authentication helper
+- [x] Decide and document safe live coverage for desktop sign-in
   and generic page tools. Interactive login requires a manual release check;
   page reading and screenshot tests remain strictly read-only.
 - [x] Test both character API success and rendered-page fallback without
@@ -303,6 +303,5 @@ release plan or pull request.
   well as documented in `AGENTS.md`. Active `dev` and `main` rulesets require
   the offline CI jobs and pull requests, restrict merge methods, prevent
   deletion and force pushes, and retain the repository-admin PR bypass.
-- [x] Evaluate a configurable external session path or documented import helper
-  for non-default host sessions without ever copying session data into the
-  repository or image.
+- [x] Support `MYSTERIUM_SESSION_PATH` for non-default development sessions
+  without copying session data into the repository or app bundle.

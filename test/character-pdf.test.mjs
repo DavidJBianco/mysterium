@@ -84,7 +84,7 @@ test("acquires and validates a synthetic character PDF without writing it", asyn
 });
 
 test("character PDF acquisition rejects authentication and rendered control failures", async () => {
-  await assert.rejects(acquire({ context: contextFor({ loggedIn: false }) }), /mysterium-auth login/);
+  await assert.rejects(acquire({ context: contextFor({ loggedIn: false }) }), /MYSTERIUM_SESSION_PATH/);
   await assert.rejects(acquire({ context: contextFor({ manageError: new Error("private") }) }), /Manage control/);
   await assert.rejects(acquire({ context: contextFor({ exportError: new Error("private") }) }), /Export to PDF control/);
   await assert.rejects(acquire({ context: contextFor({ linkError: new Error("private") }) }), /before the timeout/);

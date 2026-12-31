@@ -42,22 +42,22 @@ test("rejects unsafe service URLs before browser access", async () => {
 test("classifies token and service authentication failures consistently", async () => {
   await assert.rejects(
     fetchAuthenticatedDdbJson(pageReturning({ kind: "authentication-http-error", status: 401 }), "https://www.dndbeyond.com/api/value"),
-    /mysterium-auth login/
+    /MYSTERIUM_SESSION_PATH/
   );
   await assert.rejects(
     fetchAuthenticatedDdbJson(pageReturning({ kind: "authentication-shape-error" }), "https://www.dndbeyond.com/api/value"),
-    /mysterium-auth login/
+    /MYSTERIUM_SESSION_PATH/
   );
   await assert.rejects(
     fetchAuthenticatedDdbJson(pageReturning({ kind: "service-http-error", status: 401 }), "https://www.dndbeyond.com/api/value"),
-    /mysterium-auth login/
+    /MYSTERIUM_SESSION_PATH/
   );
 });
 
 test("does not misclassify an authenticated service 403 as an expired session", async () => {
   await assert.rejects(
     fetchAuthenticatedDdbJson(pageReturning({ kind: "service-http-error", status: 403 }), "https://www.dndbeyond.com/api/value"),
-    (error) => error instanceof DdbServiceRequestError && error.status === 403 && !error.message.includes("mysterium-auth")
+    (error) => error instanceof DdbServiceRequestError && error.status === 403 && !error.message.includes("MYSTERIUM_SESSION_PATH")
   );
 });
 

@@ -1,5 +1,3 @@
-//go:build desktop
-
 package main
 
 import (
@@ -52,7 +50,7 @@ func desktopLogin(executable string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	state, err := loginWithTemporaryProfile(ctx, browserCandidate{Path: executable}, bufio.NewReader(os.Stdin), desktopStartPage)
+	state, err := loginWithTemporaryProfile(ctx, executable, bufio.NewReader(os.Stdin))
 	if err != nil {
 		return err
 	}

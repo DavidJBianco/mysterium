@@ -18,9 +18,7 @@
     "test:offline": "npm run test:unit && npm run test:mcp",
     "test:browser": "npm run build && npm run test:browser:only",
     "test:browser:only": "node --test --test-concurrency=1 test/*-browser.test.mjs",
-    "test:live": "node --test --test-concurrency=1 test/live/live-read.test.mjs",
-    "test:go": "cd cmd/mysterium-auth && go test ./...",
-    "build:auth": "make helper"
+    "test:live": "node --test --test-concurrency=1 test/live/live-read.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",

@@ -38,7 +38,7 @@ if you move the app after setup.
    copy automatically. It may show a testing notice or request its own
    Keychain access.
 3. Complete login in the temporary window. Keep it open and choose
-   **Finish Sign-In** in Mysterium within five minutes. The helper closes
+   **Finish Sign-In** in Mysterium within five minutes. The embedded helper closes
    the temporary browser and checks the login. Bundled Playwright verifies
    it before replacing a previous session.
 4. Choose a connection below and restart your AI client. Keep the menu bar
@@ -151,6 +151,7 @@ It installs the locked Finder metadata tools into a build cache under
 | --- | --- |
 | `make desktop-icons` | Render both macOS icon sets and a light and dark menu preview under `bin/artwork/` |
 | `make desktop` | Build `bin/desktop/Mysterium.app` |
+| `make test-desktop-helper` | Check Go formatting, test and vet the embedded sign-in helper and stdio relay |
 | `make desktop-test` | Build and check menu startup and shutdown, bundled Chromium and two stdio clients |
 | `make desktop-dmg` | Build and test `bin/Mysterium.dmg` and write `bin/Mysterium.dmg.sha256` |
 | `make test` | Run offline host, MCP and browser tests including concurrent stdio and HTTP clients |

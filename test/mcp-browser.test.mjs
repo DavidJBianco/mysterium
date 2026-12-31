@@ -29,7 +29,7 @@ test("stdio exercises every MCP tool against synthetic pages in Chromium", { tim
   });
 });
 
-test("standalone host MCP gives local sign-in instructions with no session", { timeout: 15000 }, async t => {
+test("standalone MCP starts without the app and explains missing external session state", { timeout: 15000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "mysterium-host-"));
   const client = new Client({ name: "host-check", version: "1" });
   t.after(async () => {
@@ -44,5 +44,7 @@ test("standalone host MCP gives local sign-in instructions with no session", { t
   }));
   const result = await client.callTool({ name: "mysterium_list_characters", arguments: {} });
   assert.equal(result.isError, true);
-  assert.match(result.content[0].text, /bin\/mysterium-auth login/);
+  assert.match(result.content[0].text, /MYSTERIUM_SESSION_PATH/);
+  assert.doesNotMatch(result.content[0].text, /mysterium-auth/);
+  assert.ok(!result.content[0].text.includes(home));
 });

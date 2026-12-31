@@ -4,12 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/chromedp/cdproto/network"
 )
-
-const sessionSchemaVersion = 1
 
 type storageCookie struct {
 	Name     string  `json:"name"`
@@ -86,13 +83,4 @@ func (state storageState) marshal() ([]byte, error) {
 		return nil, fmt.Errorf("session state exceeds the 1 MiB safety limit")
 	}
 	return data, nil
-}
-
-func cookiesObviouslyExpired(state storageState, now time.Time) bool {
-	for _, cookie := range state.Cookies {
-		if cookie.Expires < 0 || cookie.Expires > float64(now.Unix()) {
-			return false
-		}
-	}
-	return len(state.Cookies) > 0
 }
