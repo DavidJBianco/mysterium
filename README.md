@@ -37,7 +37,7 @@ extends it with tools for play and campaign preparation.
 - **Read or inspect other pages.** Extract bounded text from a D&D Beyond page
   or capture the visible page when a visual check is genuinely useful.
 - **Run locally.** The macOS app bundles the server, its runtime and Chromium.
-- **Sign in through a normal browser.** The included helper opens a visible
+- **Sign in through a normal browser.** The app’s embedded helper opens a visible
   browser for D&D Beyond login. Mysterium never asks an AI model for your
   password.
 
@@ -205,19 +205,23 @@ independent MCP image content block when an image is available.
 
 ## Development and verification
 
-Use Node.js 22.12 or newer, Go and Make. Run `make deps` and
+Use Node.js 22.12 or newer and Make. Run `make deps` and
 `npx playwright install chromium` before running `make test`. The suite
 runs offline and never reads a saved D&D Beyond session. On Apple Silicon,
-`make desktop-dmg` builds and verifies the [macOS installer](DESKTOP.md#build-and-test).
+`make desktop-dmg` also requires Go and the Xcode command line tools to
+build and verify the [macOS installer](DESKTOP.md#build-and-test).
 
-For standalone development, `make build` produces the host server and
-`bin/mysterium-auth`. Run `make login` to sign in interactively, then use
-`node dist/index.js` for stdio. The helper stores an unencrypted Playwright
-session under `~/.config/mysterium/session.json`, separate from the app's
-Keychain-protected session. Keep it private. Use `bin/mysterium-auth info`
-to check its status and `bin/mysterium-auth reset` to remove it. Host
-diagnostics can select a different external file via `MYSTERIUM_SESSION_PATH`.
-The helper always manages the default host file.
+For standalone development, `make run` builds the server and viewers and
+starts MCP over stdio. You can also run `make build` once and launch
+`node dist/index.js` directly. Neither command requires Go or a running app.
+
+Interactive sign-in is part of the menu bar app. The standalone server
+can start signed out. For authenticated development, set
+`MYSTERIUM_SESSION_PATH` to the absolute path of an existing Playwright
+storage-state file before starting the server. It defaults to
+`~/.config/mysterium/session.json` and cannot read the app's
+Keychain-protected session. Keep unencrypted session files private and
+outside the checkout.
 
 [Live release checks](LIVE_TESTING.md) require separate local authorization.
 

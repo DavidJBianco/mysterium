@@ -80,8 +80,8 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: cmd/mysterium-auth/go.mod
-          cache-dependency-path: cmd/mysterium-auth/go.sum
+          go-version-file: cmd/mysterium/go.mod
+          cache-dependency-path: cmd/mysterium/go.sum
 
       - name: Install locked dependencies
         run: make deps
@@ -94,7 +94,6 @@ jobs:
           make test-core
           make audit
           git diff --exit-code -- dist/
-          test -z "$(gofmt -l cmd/mysterium-auth)"
 
       - name: Install the DMG layout tool runner
         run: |

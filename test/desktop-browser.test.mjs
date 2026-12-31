@@ -260,7 +260,7 @@ test("stdio and HTTP keep independent pages and connections across worker restar
       arguments: { url: "https://www.dndbeyond.com/session-expired" } });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /expired.*menu bar.*Sign In.*reconnect.*retry/i);
-    assert.doesNotMatch(result.content[0].text, /Docker|mysterium-auth/);
+    assert.doesNotMatch(result.content[0].text, /Docker|mysterium-auth|MYSTERIUM_SESSION_PATH/);
     assert.equal(reports.at(-1), "expired");
     assert.equal((await client.listTools()).tools.length, EXPECTED_TOOLS.length);
   }

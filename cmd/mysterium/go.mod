@@ -1,4 +1,4 @@
-module github.com/davidjbianco/mysterium/cmd/mysterium-auth
+module github.com/davidjbianco/mysterium/cmd/mysterium
 
 go 1.26.0
 

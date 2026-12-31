@@ -27,6 +27,9 @@ test("the installed app executable launches its welcome window without signing i
   const executable = execFileSync("plutil", ["-extract", "CFBundleExecutable", "raw", join(root, "Info.plist")],
     { encoding: "utf8" }).trim();
   assert.equal(executable, "MysteriumMenu");
+  assert.ok(existsSync(join(root, "MacOS/mysterium")));
+  assert.ok(!existsSync(join(root, "MacOS/mysterium-auth")));
+  assert.ok(!existsSync(join(cwd, "dist/session-admin.js")));
   const output = execFileSync(join(root, "MacOS", executable), ["--check-startup"], {
     cwd, env: { ...env, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: home },
     timeout: 20000, killSignal: "SIGKILL", encoding: "utf8"
@@ -148,7 +151,7 @@ exec sleep 15
     const args = (await readFile(started, "utf8")).trim().split("\n");
     assert.match(args[0], /^--user-data-dir=/);
     profile = args[0].slice("--user-data-dir=".length);
-    assert.ok(profile.startsWith(home + "/mysterium-auth-browser-"));
+    assert.ok(profile.startsWith(home + "/mysterium-browser-"));
     assert.doesNotMatch(args.join(" "), /remote-debugging|enable-automation|headless/);
     const path = fileURLToPath(args.at(-1));
     assert.equal(path, join(profile, "mysterium-start.html"));

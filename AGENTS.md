@@ -70,7 +70,7 @@ not create a version-bump commit or otherwise modify `main`.
 
 - `src/index.ts`: MCP server setup, tool schemas, handlers, and stdio transport.
 - `src/browser.ts`: shared headed Chromium instance/context and session storage.
-- `src/session-admin.ts`: host session validation and persistence.
+- `src/session-state.ts`: Playwright session validation and authentication checks.
 - `src/desktop/login.ts`, `src/desktop/vault.ts`: desktop login and encrypted storage.
 - `src/tools/library.ts`: owned sourcebook listing and reading.
 - `src/tools/character.ts`: character listing, read-only retrieval, and export.
@@ -79,7 +79,7 @@ not create a version-bump commit or otherwise modify `main`.
 - `src/tools/navigate.ts`: generic D&D Beyond navigation and interaction.
 - `dist/`: committed TypeScript build output; update it when source changes.
 - `companion/macos/`, `src/desktop/`, `DESKTOP.md`: desktop shell, server and installation.
-- `cmd/mysterium-auth/`: host helper and desktop sign-in and stdio relay.
+- `cmd/mysterium/`: embedded desktop sign-in helper and stdio relay.
 
 ## Development commands
 
@@ -101,14 +101,17 @@ and CI. Its targets may delegate to locked npm and Go commands; invoke those
 underlying commands directly only when diagnosing a failing target.
 
 Run `make test` for every source change. The default suite runs offline.
-It builds the current server, viewers and helper, then runs
+It builds the current server and viewers, then runs
 host, browser and MCP protocol tests, including synthetic Chromium calls
 through subprocess stdio. Review changes under `dist/` after building and
 commit the generated files that correspond to the edited source.
 
 `make test-core` remains an alias for `make test`. Use `make test-browser` for
 targeted browser iteration. For macOS builds use `make desktop-test` or
-`make desktop-dmg`. The installer check must verify the DMG, clean install,
+`make desktop-dmg`. Both include `make test-desktop-helper` for Go formatting,
+tests and vet. Keep interactive sign-in in the app. The independent stdio
+server (`make run`) can use an external `MYSTERIUM_SESSION_PATH` for development.
+The installer check must verify the DMG, clean install,
 replacement and launch after ejecting the image, using only disposable data.
 
 Do not claim authenticated or live-site behavior was verified unless it was

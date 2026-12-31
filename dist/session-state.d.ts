@@ -1,7 +1,6 @@
 import type { BrowserContext, Page } from "playwright";
-export declare const SESSION_SCHEMA_VERSION = 1;
 export declare const MAX_SESSION_BYTES = 1048576;
-export declare const AUTH_REQUIRED_MESSAGE = "D&D Beyond authentication is missing or expired. Ask the user to run bin/mysterium-auth login from the project directory, complete authentication in the browser, and then retry this request.";
+export declare const AUTH_REQUIRED_MESSAGE = "D&D Beyond authentication is missing or expired. For standalone development, set MYSTERIUM_SESSION_PATH to the absolute path of a valid external Playwright storage-state file and restart the server. For desktop use, sign in from the Mysterium menu bar app.";
 export interface StorageState {
     cookies: Array<Record<string, unknown>>;
     origins: Array<{

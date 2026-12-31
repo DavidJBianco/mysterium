@@ -41,7 +41,7 @@ export function createServer(provider = getSharedContext, options = {}) {
         return typeof provider === "function" ? provider().then(run) : provider.run(run);
     };
     const authentication = typeof provider === "function"
-        ? "For the standalone host server, ask the user to run bin/mysterium-auth login in the checkout if authentication expires."
+        ? "The standalone development server reads an existing Playwright session. Configure MYSTERIUM_SESSION_PATH outside the client conversation. Never ask for session contents."
         : "Sign in using the Mysterium menu bar app. Each client has its own page. After browser idle shutdown, reopen a page by URL before continuing.";
     const server = new McpServer({
         name: "mysterium",

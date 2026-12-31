@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/chromedp/cdproto/network"
 )
@@ -33,15 +32,5 @@ func TestStateRequiresDDBCookie(t *testing.T) {
 	_, err := stateFromBrowser([]*network.Cookie{{Name: "external", Domain: ".google.com"}}, nil)
 	if err == nil || !strings.Contains(err.Error(), "no D&D Beyond cookies") {
 		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestObviouslyExpired(t *testing.T) {
-	now := time.Unix(2_000, 0)
-	if !cookiesObviouslyExpired(storageState{Cookies: []storageCookie{{Expires: 1_000}}}, now) {
-		t.Fatal("expected expired state")
-	}
-	if cookiesObviouslyExpired(storageState{Cookies: []storageCookie{{Expires: -1}}}, now) {
-		t.Fatal("session cookie must not be treated as obviously expired")
 	}
 }

@@ -43,6 +43,6 @@ test("CI and release verify the installed app and never publish container images
     const workflow = await readFile(new URL('../.github/workflows/' + name + '.yml', import.meta.url), "utf8");
     assert.match(workflow, /runs-on: macos-15[\s\S]+make desktop-dmg/);
     assert.match(workflow, /shasum -a 256 -c Mysterium\.dmg\.sha256/);
-    assert.doesNotMatch(workflow, /docker|ghcr\.io|packages: write/i);
+    assert.doesNotMatch(workflow, /docker|ghcr\.io|packages: write|Host Auth Helper|cmd\/mysterium-auth|make test-helper/i);
   }
 });

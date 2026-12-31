@@ -17,7 +17,7 @@ test("make test builds and runs the offline host suite without Docker", () => {
   const result = dryRun("test");
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /npm run build/);
-  assert.match(result.stdout, /go -C cmd\/mysterium-auth build/);
+  assert.doesNotMatch(result.stdout, /go -C|mysterium-auth/);
   assert.match(result.stdout, /npm run test:offline/);
   assert.match(result.stdout, /npm run test:browser:only/);
   assert.doesNotMatch(result.stdout, /\bdocker\b|test:live/i);
@@ -38,16 +38,23 @@ test("targeted Make tests build only the artifacts they exercise", () => {
   assert.equal(browser.status, 0, browser.stderr);
   assert.match(browser.stdout, /npm run build/);
   assert.match(browser.stdout, /npm run test:browser:only/);
-  assert.doesNotMatch(browser.stdout, /docker build|go -C cmd\/mysterium-auth build/);
+  assert.doesNotMatch(browser.stdout, /docker build|go -C/);
 
   for (const target of ["build", "desktop-test", "desktop-dmg"]) {
     const result = dryRun(target);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /npm run build/);
-    assert.doesNotMatch(result.stdout, /docker|test:live|mysterium-auth"? login/);
+    assert.doesNotMatch(result.stdout, /docker|test:live|mysterium-auth/);
+    if (target === "build") {
+      assert.doesNotMatch(result.stdout, /go -C|swiftc/);
+    } else {
+      for (const command of ["build", "test", "vet"]) {
+        assert.ok(result.stdout.includes("go -C cmd/mysterium " + command));
+      }
+    }
     if (target === "desktop-dmg") assert.match(result.stdout, /sh scripts\/desktop-dmg.sh/);
   }
-  for (const target of ["image", "test-image", "test-docker", "release-catalog"]) {
+  for (const target of ["image", "test-image", "test-docker", "release-catalog", "helper", "test-helper", "login", "sync-auth-version", "check-auth-version"]) {
     assert.notEqual(dryRun(target).status, 0, target);
   }
 });
