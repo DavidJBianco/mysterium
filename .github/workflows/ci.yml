@@ -121,29 +121,17 @@ jobs:
           go-version-file: cmd/mysterium-auth/go.mod
           cache-dependency-path: cmd/mysterium-auth/go.sum
 
-      - name: Cross-compile release targets
+      - name: Cross-compile the host helper
         working-directory: cmd/mysterium-auth
         run: |
           for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -o /tmp/mysterium-auth-${target//\//-} ./
           done
 
-  docker:
-    name: Docker MCP & Browser (${{ matrix.platform }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-            tag: mysterium:ci-amd64
-            cache: amd64
-            test-script: test:docker:run
-          - platform: linux/arm64
-            tag: mysterium:ci-arm64
-            cache: arm64
-            test-script: test:docker:architecture
-
+  desktop:
+    name: macOS Installer & App Smoke Test
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
 
@@ -152,26 +140,24 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Build local test image
-        uses: docker/build-push-action@v7
+      - uses: actions/setup-go@v6
         with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          load: true
-          push: false
-          tags: ${{ matrix.tag }}
-          cache-from: type=gha,scope=docker-${{ matrix.cache }}
-          cache-to: type=gha,scope=docker-${{ matrix.cache }},mode=max
+          go-version-file: cmd/mysterium-auth/go.mod
+          cache-dependency-path: cmd/mysterium-auth/go.sum
 
-      - name: Exercise candidate image
-        run: >-
-          make test-docker
-          BUILD_DOCKER_IMAGE=0
-          TEST_IMAGE=${{ matrix.tag }}
-          DOCKER_TEST_SCRIPT=${{ matrix.test-script }}
+      - name: Prepare locked dependencies and bundled browser
+        run: |
+          make deps
+          npx playwright install chromium
+
+      - name: Install the DMG layout tool runner
+        run: |
+          python3 -m venv "$RUNNER_TEMP/installer-tools"
+          "$RUNNER_TEMP/installer-tools/bin/pip" install uv==0.8.11
+          echo "$RUNNER_TEMP/installer-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Build, install, replace and launch the macOS app offline
+        run: |
+          make desktop-dmg
+          (cd bin && shasum -a 256 -c Mysterium.dmg.sha256)
+          git diff --exit-code -- dist/

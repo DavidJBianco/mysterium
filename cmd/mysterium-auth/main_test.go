@@ -26,7 +26,7 @@ func TestVersionMatchesServerPackage(t *testing.T) {
 func TestHelpDocumentsCommands(t *testing.T) {
 	var output strings.Builder
 	printHelp(&output)
-	for _, command := range []string{"login", "validate", "info", "reset", "volume remove", "version", "help"} {
+	for _, command := range []string{"login", "validate", "info", "reset", "version", "help"} {
 		if !strings.Contains(output.String(), command) {
 			t.Fatalf("help omitted %q: %s", command, output.String())
 		}

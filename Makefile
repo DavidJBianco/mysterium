@@ -1,19 +1,13 @@
 .DEFAULT_GOAL := help
 
-IMAGE ?= mysterium:local
-TEST_IMAGE ?= mysterium:test
-BUILD_DOCKER_IMAGE ?= 1
-DOCKER_TEST_SCRIPT ?= test:docker:run
 BIN_DIR ?= bin
 AUTH_HELPER := $(BIN_DIR)/mysterium-auth
 AUTH_HELPER_ABS := $(abspath $(AUTH_HELPER))
 DEPS_STAMP := node_modules/.package-lock.json
 override PACKAGE_VERSION := $(shell node -p "require('./package.json').version")
-RELEASE_DIR ?= release
-RELEASE_IMAGE ?=
-AUTH_LDFLAGS = -s -w -X main.version=$(PACKAGE_VERSION) -X main.defaultImage=$(IMAGE)
+AUTH_LDFLAGS = -s -w -X main.version=$(PACKAGE_VERSION)
 
-.PHONY: help deps build build-server image helper sync-auth-version check-auth-version release-catalog check audit test test-core test-offline test-browser test-helper test-image test-docker test-release live-test-host live-test login run
+.PHONY: help deps build build-server helper sync-auth-version check-auth-version check audit test test-core test-offline test-browser test-helper test-release live-test-host live-test login run
 
 help:
 	@printf '%s\n' \
@@ -23,36 +17,30 @@ help:
 		'make desktop-test Build and exercise the app without a session' \
 		'make desktop-dmg  Test and package the local macOS disk image' \
 		'make live-test-desktop  Run read-only tests through a running signed-in companion' \
-		'make build        Build dist, the Docker image, and the auth helper' \
-		'make image        Build the Docker image ($(IMAGE))' \
+		'make build        Build the host server, viewers and authentication helper' \
 		'make helper       Build $(AUTH_HELPER) for the current host' \
-		'make release-catalog  Generate a catalog pinned to RELEASE_IMAGE' \
 		'make check        Run lint and type checks' \
-		'make test         Run offline host and browser tests without Docker' \
+		'make test         Run offline host and browser tests' \
 		'make test-core    Alias for make test' \
 		'make test-browser Run only the synthetic browser UI tests' \
-		'make test-docker  Build and exercise the production container' \
-		'make test-release Run host and Docker tests, then the read-only live suite' \
-		'make live-test    Run the opt-in, read-only Docker live suite' \
+		'make test-release Run offline tests and the opt-in desktop live suite' \
+		'make live-test    Run the opt-in, read-only desktop live suite' \
 		'make live-test-host  Run the opt-in host live suite' \
 		'make audit        Audit production npm dependencies' \
 		'make login        Build local artifacts and start browser login' \
-		'make run          Run the local image over stdio' \
+		'make run          Run the host server over stdio' \
 		'' \
-		'Overrides: IMAGE=<tag> TEST_IMAGE=<tag> BIN_DIR=<directory>'
+		'Overrides: BIN_DIR=<directory>'
 
 deps: $(DEPS_STAMP)
 
 $(DEPS_STAMP): package.json package-lock.json
 	npm ci
 
-build: build-server image helper
+build: build-server helper
 
 build-server: deps
 	npm run build
-
-image:
-	docker build --tag "$(IMAGE)" .
 
 helper: sync-auth-version
 	node -e "require('node:fs').mkdirSync(process.argv[1], { recursive: true })" "$(BIN_DIR)"
@@ -63,13 +51,6 @@ sync-auth-version:
 
 check-auth-version:
 	node scripts/sync-auth-version.mjs --check
-
-release-catalog:
-	test -n "$(RELEASE_IMAGE)"
-	mkdir -p "$(RELEASE_DIR)"
-	sed 's|^image: .*|image: $(RELEASE_IMAGE)|' mysterium.yaml > "$(RELEASE_DIR)/mysterium.yaml"
-	grep -Fqx 'name: mysterium' "$(RELEASE_DIR)/mysterium.yaml"
-	grep -Fqx 'image: $(RELEASE_IMAGE)' "$(RELEASE_DIR)/mysterium.yaml"
 
 check: deps
 	npm run lint
@@ -95,27 +76,21 @@ test-helper: check-auth-version
 	go -C cmd/mysterium-auth test ./...
 	go -C cmd/mysterium-auth vet ./...
 
-test-image: deps
-ifeq ($(BUILD_DOCKER_IMAGE),1)
-	docker build --tag "$(TEST_IMAGE)" .
-endif
-
-test-docker: test-image
-	MYSTERIUM_TEST_IMAGE="$(TEST_IMAGE)" npm run "$(DOCKER_TEST_SCRIPT)"
-
-test-release: test test-docker live-test
+# The live checks use the signed-in candidate without overwriting its bundle.
+test-release: test
+	$(MAKE) live-test-desktop
 
 live-test-host: build-server
-	npm run test:live
+	MYSTERIUM_LIVE_TRANSPORT=host npm run test:live
 
-live-test: test-image
-	MYSTERIUM_LIVE_IMAGE="$(TEST_IMAGE)" MYSTERIUM_LIVE_SKIP_BUILD=1 npm run test:live:docker
+live-test: live-test-desktop
 
-login: image helper
-	"./$(AUTH_HELPER)" login --image "$(IMAGE)"
+login: build
+	"./$(AUTH_HELPER)" login
 
-run: image
-	docker run --rm --interactive --volume mysterium-session:/home/mcp/.config/mysterium:ro "$(IMAGE)"
+run:
+	@$(MAKE) build-server >&2
+	@node dist/index.js
 
 .PHONY: desktop-icons desktop desktop-test desktop-dmg
 desktop-icons:

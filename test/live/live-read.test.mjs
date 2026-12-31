@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdtemp, open, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, open, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import test from "node:test";
@@ -11,11 +11,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { EXPECTED_TOOLS } from "../support/tool-manifest.mjs";
 import { captureStderr, summarizeLiveFailure } from "../support/failure-diagnostics.mjs";
-import {
-  DEFAULT_LIVE_SESSION_VOLUME,
-  dockerLiveArguments,
-  validateLiveSessionVolumeName,
-} from "../support/live-docker.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -102,7 +97,7 @@ async function callText(client, diagnostics, name, args = {}) {
   return block.text;
 }
 
-function liveTransport(sessionPath, outputDirectory) {
+function liveTransport(sessionPath) {
   if (process.env.MYSTERIUM_LIVE_TRANSPORT === "desktop") {
     return new StdioClientTransport({
       command: join(repositoryRoot, "bin/desktop/Mysterium.app/Contents/MacOS/mysterium"),
@@ -123,20 +118,6 @@ function liveTransport(sessionPath, outputDirectory) {
     });
   }
 
-  if (process.env.MYSTERIUM_LIVE_TRANSPORT === "docker") {
-    const image = process.env.MYSTERIUM_LIVE_IMAGE ?? "mysterium:live";
-    const containerName = process.env.MYSTERIUM_LIVE_CONTAINER_NAME ?? `mysterium-live-test-${process.pid}`;
-    const sessionVolume = validateLiveSessionVolumeName(
-      process.env.MYSTERIUM_SESSION_VOLUME ?? DEFAULT_LIVE_SESSION_VOLUME
-    );
-    return new StdioClientTransport({
-      command: "docker",
-      args: dockerLiveArguments({ image, containerName, sessionVolume, outputDirectory }),
-      cwd: repositoryRoot,
-      stderr: "pipe",
-    });
-  }
-
   return new StdioClientTransport({
     command: process.execPath,
     args: ["dist/index.js"],
@@ -151,7 +132,9 @@ test(
   { timeout: 600_000 },
   async (t) => {
     let sessionPath = process.env.MYSTERIUM_SESSION_PATH;
-    if (!["docker", "desktop"].includes(process.env.MYSTERIUM_LIVE_TRANSPORT)) {
+    const mode = process.env.MYSTERIUM_LIVE_TRANSPORT ?? "host";
+    requireStructure(["desktop", "host", "mock"].includes(mode), "unsupported live transport");
+    if (mode !== "desktop") {
       requireStructure(typeof sessionPath === "string" && isAbsolute(sessionPath), "an explicit absolute session path is required");
       try {
         const sessionStat = await stat(sessionPath);
@@ -171,11 +154,7 @@ test(
 
     const outputDirectory = await mkdtemp(join(tmpdir(), "mysterium-live-output-"));
     t.after(async () => rm(outputDirectory, { recursive: true, force: true }));
-    if (process.env.MYSTERIUM_LIVE_TRANSPORT === "docker") {
-      await chmod(outputDirectory, 0o730);
-    }
-
-    const transport = liveTransport(sessionPath, outputDirectory);
+    const transport = liveTransport(sessionPath);
     const diagnostics = captureStderr(transport);
     const client = new Client({ name: "mysterium-live-read-test", version: "1.0.0" });
     client.registerCapabilities({

@@ -1,8 +1,8 @@
 # Mysterium for macOS
 
-This local preview supports Apple Silicon Macs running macOS 15 or later.
+The desktop app supports Apple Silicon Macs running macOS 15 or later.
 The app includes its own Node runtime, Playwright and matching Chromium.
-Docker and a separate browser installation are unnecessary.
+No separate runtime or browser installation is necessary.
 
 The amethyst die above an open book identifies the app. The disk image
 adds a gold download badge. Mysterium opens a welcome window the first
@@ -19,7 +19,7 @@ If updating, quit the running app first and choose **Replace** when Finder
 asks. The app stores your settings and session outside the app bundle.
 Eject the disk image once the copy finishes.
 
-This development preview has an ad hoc signature and has not been notarized.
+The app has an ad hoc signature and has not been notarized.
 macOS may block a downloaded copy. For local development you can also run
 `bin/desktop/Mysterium.app` directly. Copy your client configuration again
 if you move the app after setup.
@@ -133,7 +133,7 @@ restarts or you sign in or out.
 - The app stores an AES-GCM encrypted Playwright session at
   `~/.config/mysterium/desktop/session.v1.enc`. macOS Keychain holds its
   random encryption key and a separate HTTP token. The app passes secrets
-  to the worker over private pipes. It never imports the Docker volume.
+  to the worker over private pipes. The desktop session stays separate from any earlier installation.
   Confirming **Sign Out…** removes the encrypted file and disconnects clients.
   It leaves your regular browser session alone.
   Use the D&D Beyond account controls to revoke a server-side login.
@@ -153,8 +153,7 @@ It installs the locked Finder metadata tools into a build cache under
 | `make desktop` | Build `bin/desktop/Mysterium.app` |
 | `make desktop-test` | Build and check menu startup and shutdown, bundled Chromium and two stdio clients |
 | `make desktop-dmg` | Build and test `bin/Mysterium.dmg` and write `bin/Mysterium.dmg.sha256` |
-| `make test` | Run offline host, MCP and browser tests without Docker, including concurrent stdio and HTTP clients |
-| `make test-docker` | Separately build and check the Docker distribution |
+| `make test` | Run offline host, MCP and browser tests including concurrent stdio and HTTP clients |
 
 The editable [SVG artwork](companion/artwork/) uses the same die and
 download badge conventions as [Concordium](https://github.com/DavidJBianco/Concordium).
@@ -171,7 +170,10 @@ view settings even when the background file itself opens successfully.
 
 The build mounts the compressed image read-only, checks its layout, verifies
 the app signature and simulates installing and replacing the bundle in a
-temporary Applications folder. After ejecting the image it runs the menu,
+temporary Applications folder. After ejecting the image, the installer test
+launches the copied app's actual executable with isolated preferences and a
+temporary home. It requires a visible welcome window and menu icon without
+accessing Keychain or starting login. It then runs the menu,
 Chromium, stdio and loopback HTTP checks against the copied bundle.
 Verify the local checksum with `(cd bin && shasum -a 256 -c Mysterium.dmg.sha256)`.
 
@@ -179,7 +181,7 @@ The packager downloads and checks a pinned standalone Node archive on the
 first build. Set `MYSTERIUM_NODE_ARCHIVE` to a cached copy of
 `node-v24.24.0-darwin-arm64.tar.gz` for an offline build with dependencies
 already installed. Build products stay under the ignored `bin/` directory.
-Do not distribute this development image as a signed release.
+Release builds include a checksum. An ad hoc signature does not establish developer identity.
 
 The native smoke check uses a test key, isolated preferences and a temporary
 home. It checks welcome and quiet launches, reopening from a separate copy,
@@ -187,8 +189,8 @@ and the single-instance lock while the server is stopped. It renders the
 Keychain explanation and setup view at `bin/artwork/Mysterium-keychain.png`
 and `bin/artwork/Mysterium-welcome.png`. It does not access real Keychain
 entries or exercise interactive login.
-See [live testing](LIVE_TESTING.md#desktop-preview-suite) for separate
-opt-in account verification. Before distributing the preview, verify real
+See [live testing](LIVE_TESTING.md#desktop-release-suite) for separate
+opt-in account verification. Before releasing, verify real
 Keychain persistence across restarts, browser sign-in and both client
 connections on a clean Mac.
 

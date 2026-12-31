@@ -95,7 +95,7 @@ export function createServer(
     return typeof provider === "function" ? provider().then(run) : provider.run(run);
   };
   const authentication = typeof provider === "function"
-    ? "Authentication is managed on the Docker host with mysterium-auth login; authenticated tool errors explain when the user must run it."
+    ? "For the standalone host server, ask the user to run bin/mysterium-auth login in the checkout if authentication expires."
     : "Sign in using the Mysterium menu bar app. Each client has its own page. After browser idle shutdown, reopen a page by URL before continuing.";
   const server = new McpServer({
     name: "mysterium",

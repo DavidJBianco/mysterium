@@ -39,6 +39,7 @@ test "$(GetFileInfo -aC "$volume")" = 1
 cmp "$stage/installer.tiff" "$volume/.background/installer.tiff"
 layout check
 codesign --verify --strict "$volume/Mysterium.app"
+test "$(readlink "$volume/Applications")" = /Applications
 
 # Exercise a clean copy and whole-bundle replacement in a disposable folder.
 # Never write through the mounted Applications symlink.
@@ -46,12 +47,15 @@ mkdir "$stage/Applications"
 installed="$stage/Applications/Mysterium.app"
 ditto "$volume/Mysterium.app" "$installed"
 codesign --verify --strict "$installed"
+# A whole-bundle upgrade must not retain files from an older version.
+touch "$installed/Contents/Resources/old-version-marker"
 mv "$installed" "$stage/previous.app"
 ditto "$volume/Mysterium.app" "$installed"
 hdiutil detach "$volume"
 mounted=false
 
 # Check the installed bundle only after the source volume has gone away.
+test ! -e "$installed/Contents/Resources/old-version-marker"
 codesign --verify --strict "$installed"
 bin/menu-check "$installed/Contents"
 MYSTERIUM_TEST_APP="$installed" node --test test/desktop/package.mjs

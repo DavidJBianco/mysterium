@@ -33,7 +33,18 @@ enum SessionStatus: String {
 final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
     static func main() {
         let app = NSApplication.shared
-        let delegate = Companion()
+        // Exercise the shipped executable without touching the user's lock,
+        // preferences, Keychain or server. A duplicate launch must not count.
+        let check = CommandLine.arguments.dropFirst().elementsEqual(["--check-startup"])
+        let delegate: Companion
+        if check {
+            guard let home = ProcessInfo.processInfo.environment["HOME"],
+                  home.hasPrefix("/tmp/mysterium-startup-"),
+                  let settings = UserDefaults(suiteName: UUID().uuidString) else { exit(1) }
+            delegate = Companion(home: URL(fileURLWithPath: home), settings: settings)
+        } else {
+            delegate = Companion()
+        }
         guard delegate.claimInstance() else { return }
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
@@ -122,7 +133,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         menu.autoenablesItems = false
         item.menu = menu
         signal(SIGPIPE, SIG_IGN)
-        if settings.bool(forKey: "didExplainKeychain") {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--check-startup"]) {
+            explainKeychain()
+            DispatchQueue.main.async {
+                guard self.window?.isVisible == true, self.menuIcon != nil,
+                      self.needsKeychain, !self.hasWorker else { exit(1) }
+                print("Mysterium welcome window ready")
+                NSApp.terminate(nil)
+            }
+        } else if settings.bool(forKey: "didExplainKeychain") {
             startWorker(interactive: false)
         } else {
             explainKeychain()

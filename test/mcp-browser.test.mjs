@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -23,4 +27,22 @@ test("stdio exercises every MCP tool against synthetic pages in Chromium", { tim
     await client.connect(transport);
     await checkBrowserTools(client);
   });
+});
+
+test("standalone host MCP gives local sign-in instructions with no session", { timeout: 15000 }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "mysterium-host-"));
+  const client = new Client({ name: "host-check", version: "1" });
+  t.after(async () => {
+    await client.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
+    env: { HOME: home, MYSTERIUM_SESSION_PATH: join(home, "session.json") },
+    stderr: "pipe",
+  }));
+  const result = await client.callTool({ name: "mysterium_list_characters", arguments: {} });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /bin\/mysterium-auth login/);
 });

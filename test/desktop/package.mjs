@@ -21,6 +21,20 @@ const node = join(root, "MacOS/node");
 const cwd = join(root, "Resources");
 const env = { PATH: "/usr/bin:/bin", PLAYWRIGHT_BROWSERS_PATH: join(cwd, "browsers") };
 
+test("the installed app executable launches its welcome window without signing in", async t => {
+  const home = await mkdtemp("/tmp/mysterium-startup-");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const executable = execFileSync("plutil", ["-extract", "CFBundleExecutable", "raw", join(root, "Info.plist")],
+    { encoding: "utf8" }).trim();
+  assert.equal(executable, "MysteriumMenu");
+  const output = execFileSync(join(root, "MacOS", executable), ["--check-startup"], {
+    cwd, env: { ...env, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: home },
+    timeout: 20000, killSignal: "SIGKILL", encoding: "utf8"
+  });
+  assert.match(output, /Mysterium welcome window ready/);
+  assert.ok(!existsSync(join(home, ".config/mysterium/desktop/mcp.sock")));
+});
+
 test("the app registers its unbadged Dock icon and bundles the menu template", async () => {
   const registered = execFileSync("plutil", ["-extract", "CFBundleIconFile", "raw", join(root, "Info.plist")],
     { encoding: "utf8" }).trim();
