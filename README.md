@@ -369,19 +369,14 @@ account controls if you need to revoke it.
 
 ## Development and verification
 
-For the menu bar app, see [desktop builds and tests](DESKTOP.md#build-and-test).
-The Docker workflow uses the following Make targets.
+Run `make test` for the offline host, MCP and synthetic Chromium suites.
+This works without Docker and never reads a saved D&D Beyond session.
+See [desktop builds and tests](DESKTOP.md#build-and-test) for the macOS app.
 
-```bash
-make build
-make test
-# Explicit authenticated release verification only:
-make test-release
-```
-
-`make test` is fully offline and does not read a saved D&D Beyond session.
-Authenticated tests are separate, read-only, and opt-in; see
-[`LIVE_TESTING.md`](LIVE_TESTING.md).
+For the [Docker distribution](DOCKER.md), use `make build` to build the
+image and helper or `make test-docker` to run the container checks.
+`make test-release` includes both offline suites and the opt-in,
+read-only [live release tests](LIVE_TESTING.md).
 
 ## License
 

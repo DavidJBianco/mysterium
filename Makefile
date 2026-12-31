@@ -28,11 +28,11 @@ help:
 		'make helper       Build $(AUTH_HELPER) for the current host' \
 		'make release-catalog  Generate a catalog pinned to RELEASE_IMAGE' \
 		'make check        Run lint and type checks' \
-		'make test         Build and run every non-live test, including Docker' \
-		'make test-core    Build and run the non-container test suite' \
+		'make test         Run offline host and browser tests without Docker' \
+		'make test-core    Alias for make test' \
 		'make test-browser Run only the synthetic browser UI tests' \
 		'make test-docker  Build and exercise the production container' \
-		'make test-release Run all non-live tests, then the opt-in read-only live suite' \
+		'make test-release Run host and Docker tests, then the read-only live suite' \
 		'make live-test    Run the opt-in, read-only Docker live suite' \
 		'make live-test-host  Run the opt-in host live suite' \
 		'make audit        Audit production npm dependencies' \
@@ -78,9 +78,9 @@ check: deps
 audit: deps
 	npm audit --audit-level=high --omit=dev
 
-test: test-core test-docker
+test: check test-helper test-offline
 
-test-core: check test-helper test-offline
+test-core: test
 
 test-offline: build-server
 	npm run test:offline
@@ -103,7 +103,7 @@ endif
 test-docker: test-image
 	MYSTERIUM_TEST_IMAGE="$(TEST_IMAGE)" npm run "$(DOCKER_TEST_SCRIPT)"
 
-test-release: test live-test
+test-release: test test-docker live-test
 
 live-test-host: build-server
 	npm run test:live

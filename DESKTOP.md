@@ -90,8 +90,8 @@ target from the project root.
 | `make desktop` | Build `bin/desktop/Mysterium.app` |
 | `make desktop-test` | Build and check menu startup and shutdown, bundled Chromium and two stdio clients |
 | `make desktop-dmg` | Run the package checks and create `bin/Mysterium.dmg` |
-| `make test-core` | Run the cross-platform server tests, including synthetic concurrent stdio and HTTP clients |
-| `make test` | Run the full non-live suite including Docker regression coverage |
+| `make test` | Run offline host, MCP and browser tests without Docker, including concurrent stdio and HTTP clients |
+| `make test-docker` | Separately build and check the Docker distribution |
 
 The editable [SVG artwork](companion/artwork/) uses the same die and
 download badge conventions as [Concordium](https://github.com/DavidJBianco/Concordium).

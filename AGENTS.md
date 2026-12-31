@@ -100,16 +100,17 @@ The Makefile is the canonical build and test interface for local development
 and CI. Its targets may delegate to locked npm and Go commands; invoke those
 underlying commands directly only when diagnosing a failing target.
 
-The default `make test` suite is fully non-live. It builds the current server,
-viewers, helper, and candidate image, then runs host, browser, and Docker tests,
-including MCP protocol integration over both in-memory and subprocess stdio
-transports with an injected mock Playwright context. For every source change,
-run `make test`. Review
-changes under `dist/` after building and commit the generated files that
-correspond to the edited source.
+Run `make test` for every source change. The default suite runs offline
+without Docker. It builds the current server, viewers and helper, then runs
+host, browser and MCP protocol tests, including synthetic Chromium calls
+through subprocess stdio. Review changes under `dist/` after building and
+commit the generated files that correspond to the edited source.
 
-Use `make test-core`, `make test-browser`, or `make test-docker` only for a
-targeted iteration loop; each builds the artifact it exercises.
+`make test-core` remains an alias for `make test`. Use `make test-browser` for
+targeted browser iteration. For macOS builds use `make desktop-test` or
+`make desktop-dmg`. Keep Docker stopped for ordinary development. The separate
+`make test-docker` target covers the container distribution and remains part
+of the Docker release gate.
 
 Do not claim authenticated or live-site behavior was verified unless it was
 actually exercised with a suitable local session. Build-only verification is

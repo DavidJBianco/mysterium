@@ -14,21 +14,21 @@ function occurrences(value, pattern) {
   return [...value.matchAll(pattern)].length;
 }
 
-test("make test builds and runs every non-live bundle exactly once", () => {
+test("make test builds and runs the offline host suite without Docker", () => {
   const result = dryRun("test");
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /npm run build/);
   assert.match(result.stdout, /go -C cmd\/mysterium-auth build/);
   assert.match(result.stdout, /npm run test:offline/);
   assert.match(result.stdout, /npm run test:browser:only/);
-  assert.match(result.stdout, /docker build --tag "mysterium:test"/);
-  assert.match(result.stdout, /npm run "test:docker:run"/);
-  assert.doesNotMatch(result.stdout, /test:live/);
+  assert.doesNotMatch(result.stdout, /\bdocker\b|test:live/i);
+  assert.equal(dryRun("test-core").stdout, result.stdout);
 });
 
 test("make test-release reuses one candidate image for offline and live Docker tests", () => {
   const result = dryRun("test-release");
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(occurrences(result.stdout, /npm run test:browser:only/g), 1);
   assert.equal(occurrences(result.stdout, /docker build --tag "mysterium:test"/g), 1);
   assert.match(result.stdout, /MYSTERIUM_TEST_IMAGE="mysterium:test" npm run "test:docker:run"/);
   assert.match(result.stdout, /MYSTERIUM_LIVE_IMAGE="mysterium:test" MYSTERIUM_LIVE_SKIP_BUILD=1 npm run test:live:docker/);
