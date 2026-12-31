@@ -2,8 +2,13 @@ import AppKit
 
 // Link this test substitute instead of the production Keychain adapter.
 enum Keychain {
-    static func secret(_ account: String, rotate: Bool = false) throws -> String {
-        Data(repeating: 7, count: 32).base64EncodedString()
+    static var requests: [Bool] = []
+    static func secret(_ account: String, rotate: Bool = false, interactive: Bool = true) throws -> String {
+        requests.append(interactive)
+        if CommandLine.arguments[2] == "locked" && requests.count <= 2 {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return Data(repeating: 7, count: 32).base64EncodedString()
     }
 }
 
@@ -28,7 +33,12 @@ struct MenuCheck {
             }
             // A second binary on disk must not acquire its own menu or worker.
             try FileManager.default.copyItem(at: executable, to: home.appendingPathComponent("other-copy"))
-            for mode in ["first", "quiet"] {
+            let system = URL(fileURLWithPath: "/Applications/Google Chrome.app")
+            let local = home.appendingPathComponent("Applications/Google Chrome.app")
+            precondition(LoginBrowser.installedChrome(home: home, trusted: { $0.path == system.path || $0.path == local.path }) == .system)
+            precondition(LoginBrowser.installedChrome(home: home, trusted: { $0.path == local.path }) == .user)
+            precondition(LoginBrowser.installedChrome(home: home, trusted: { _ in false }) == nil)
+            for mode in ["first", "quiet", "locked"] {
                 let child = try launch(executable, mode, home)
                 child.waitUntilExit()
                 precondition(child.terminationStatus == 0, "Failed \(mode) launch")
@@ -49,7 +59,7 @@ struct MenuCheck {
         }
         precondition(companion.claimInstance())
         let menu = NSMenu()
-        var stage = 0
+        var stage = mode == "quiet" ? 0 : -1
         var duplicate: Process?
         app.applicationIconImage = NSImage(contentsOf: contents.appendingPathComponent("Resources/Mysterium.icns"))
         app.delegate = companion
@@ -60,7 +70,26 @@ struct MenuCheck {
                 guard Date() < deadline else { fatalError("Companion lifecycle timed out at stage \(stage)") }
                 companion.menuWillOpen(menu)
                 let titles = menu.items.map(\.title)
-                if stage == 0 && titles.contains("Sign-in required") {
+                if stage == -1 {
+                    precondition(companion.needsKeychain && !companion.hasWorker)
+                    precondition(companion.window?.isVisible == true)
+                    precondition(!titles.contains("Streamable HTTP"))
+                    if mode == "first" {
+                        precondition(Keychain.requests.isEmpty)
+                        let view = companion.window!.contentView!
+                        let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+                        view.cacheDisplay(in: view.bounds, to: image)
+                        try! image.representation(using: .png, properties: [:])!.write(
+                            to: URL(fileURLWithPath: "bin/artwork/Mysterium-keychain.png"))
+                    } else {
+                        precondition(Keychain.requests == [false])
+                        companion.continueSetup()
+                        precondition(companion.needsKeychain && !companion.hasWorker)
+                    }
+                    companion.continueSetup()
+                    precondition(!companion.needsKeychain)
+                    stage = 0
+                } else if stage == 0 && titles.contains("Sign-in required") {
                     precondition(titles.contains("0 clients · Browser idle"))
                     precondition(titles.contains("Sign In to D&D Beyond…"))
                     precondition(titles.contains("Streamable HTTP"))
@@ -77,10 +106,14 @@ struct MenuCheck {
                         try! image.representation(using: .png, properties: [:])!.write(
                             to: URL(fileURLWithPath: "bin/artwork/Mysterium-welcome.png"))
                         companion.window?.close()
+                        precondition(Keychain.requests == [true])
+                    } else if mode == "quiet" {
+                        precondition(companion.window == nil && Keychain.requests == [false])
                     } else {
-                        precondition(companion.window == nil)
+                        precondition(Keychain.requests == [false, true, true])
+                        companion.window?.close()
                     }
-                    precondition(companion.running && settings.bool(forKey: "hasSeenWelcome"))
+                    precondition(companion.running && settings.bool(forKey: "didExplainKeychain"))
                     let open = menu.item(withTitle: "Open Mysterium…")!
                     app.sendAction(open.action!, to: open.target, from: open)
                     let panel = companion.window!

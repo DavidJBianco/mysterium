@@ -46,8 +46,10 @@ extends it with tools for play and campaign preparation.
 ## macOS menu bar preview
 
 The [desktop proof of concept](DESKTOP.md) runs on Apple Silicon with macOS
-15 or later. It bundles Node, Playwright and Chromium. Choose **Sign In…**
-in the welcome window, complete the browser login and select **Finish Sign-In**.
+15 or later. It bundles Node, Playwright and Chromium. On first launch,
+choose **Continue** after reviewing the Keychain explanation. If sign-in is
+required, choose **Sign In…**, complete the login in a temporary Chrome or
+bundled browser profile and select **Finish Sign-In**.
 Copy your local stdio configuration or enable authenticated Streamable HTTP
 on loopback. Closing the window keeps the app running in the menu bar.
 Later launches start quietly. Reopening the app brings its window forward,

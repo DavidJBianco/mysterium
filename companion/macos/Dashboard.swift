@@ -7,7 +7,7 @@ struct Dashboard: View {
 
     private var signInHint: String {
         if companion.signing {
-            return "Complete sign-in in the browser. Keep it open and choose Finish Sign-In here within five minutes."
+            return "If the page stays blank, press ⌘R in the browser. After signing in, leave it open and choose Finish Sign-In here within five minutes."
         }
         if companion.session == "Session saved" || companion.session == "Session verified" {
             return "Your session is stored on this Mac. Open Settings to verify or forget the session."
@@ -35,53 +35,69 @@ struct Dashboard: View {
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
 
             VStack(alignment: .leading, spacing: 18) {
-                section("1", "Sign in to D&D Beyond") {
-                    Text(signInHint).foregroundStyle(.secondary)
-                    HStack(spacing: 12) {
-                        Button(companion.signing ? "Finish Sign-In" : "Sign In…", action: companion.login)
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!companion.running || (companion.busy && !companion.signing))
-                        if companion.running && !companion.signing {
-                            Text(companion.session).font(.callout)
-                        }
-                    }
-                }
-                Divider()
-                section("2", "Connect your AI client") {
-                    Text("Copy the stdio configuration into your client’s MCP settings, then restart the client.")
+                if companion.needsKeychain {
+                    Label("Protect your saved sign-in", systemImage: "key.fill")
+                        .font(.title3.bold())
+                    Text("Mysterium uses macOS Keychain to protect your D&D Beyond session on this Mac. When you continue, macOS may ask for your Mac password.")
+                    Text("You’ll sign in to D&D Beyond separately in a temporary browser window.")
                         .foregroundStyle(.secondary)
                     HStack {
-                        copyButton("Codex / ChatGPT", companion.codex)
-                        copyButton("Claude Desktop", companion.claude)
+                        if companion.state.hasPrefix("Keychain unavailable") {
+                            Text(companion.state).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Quit", action: companion.quit)
+                        Button("Continue", action: companion.continueSetup).buttonStyle(.borderedProminent)
                     }
-                    Toggle("Streamable HTTP on this Mac", isOn: Binding(
-                        get: { companion.http }, set: { _ in companion.toggleHTTP() }))
-                        .disabled(companion.busy).help("Changing this setting restarts the server.")
-                    if companion.http {
-                        HStack {
-                            Text("127.0.0.1:\(companion.port)/mcp").font(.system(.callout, design: .monospaced))
-                            Button("Copy URL", action: companion.copyURL)
-                            Button("Copy Token", action: companion.copyToken)
+                } else {
+                    section("1", "Sign in to D&D Beyond") {
+                        Text(signInHint).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            Button(companion.signing ? "Finish Sign-In" : "Sign In…", action: companion.login)
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!companion.running || (companion.busy && !companion.signing))
+                            if companion.running && !companion.signing {
+                                Text(companion.session).font(.callout)
+                            }
                         }
                     }
-                }
-                Divider()
-                HStack {
-                    Circle().fill(companion.running ? Color.green : Color.orange).frame(width: 8, height: 8)
-                    Text(companion.state).fontWeight(.medium)
-                    if companion.running {
-                        Text("·  \(companion.clients) \(companion.clients == 1 ? "client" : "clients")  ·  Browser \(companion.active ? "active" : "idle")")
+                    Divider()
+                    section("2", "Connect your AI client") {
+                        Text("Copy the stdio configuration into your client’s MCP settings, then restart the client.")
                             .foregroundStyle(.secondary)
+                        HStack {
+                            copyButton("Codex / ChatGPT", companion.codex)
+                            copyButton("Claude Desktop", companion.claude)
+                        }
+                        Toggle("Streamable HTTP on this Mac", isOn: Binding(
+                            get: { companion.http }, set: { _ in companion.toggleHTTP() }))
+                            .disabled(companion.busy).help("Changing this setting restarts the server.")
+                        if companion.http {
+                            HStack {
+                                Text("127.0.0.1:\(companion.port)/mcp").font(.system(.callout, design: .monospaced))
+                                Button("Copy URL", action: companion.copyURL)
+                                Button("Copy Token", action: companion.copyToken)
+                            }
+                        }
                     }
-                    Spacer()
-                    settings
-                }
-                .help(companion.appPath)
-                HStack {
-                    Label("Closing this window keeps Mysterium in the menu bar.", systemImage: "menubar.rectangle")
-                        .font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Done") { companion.window?.close() }.keyboardShortcut("w")
+                    Divider()
+                    HStack {
+                        Circle().fill(companion.running ? Color.green : Color.orange).frame(width: 8, height: 8)
+                        Text(companion.state).fontWeight(.medium)
+                        if companion.running {
+                            Text("·  \(companion.clients) \(companion.clients == 1 ? "client" : "clients")  ·  Browser \(companion.active ? "active" : "idle")")
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        settings
+                    }
+                    .help(companion.appPath)
+                    HStack {
+                        Label("Closing this window keeps Mysterium in the menu bar.", systemImage: "menubar.rectangle")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Done") { companion.window?.close() }.keyboardShortcut("w")
+                    }
                 }
             }
             .padding(24)

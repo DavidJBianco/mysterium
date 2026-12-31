@@ -13,7 +13,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { chromium } from "playwright";
 import { AuthenticationRequiredError } from "../dist/session-state.js";
 import { DesktopBrowser } from "../dist/desktop/browser.js";
-import { acceptLogin } from "../dist/desktop/main.js";
+import { acceptLogin, loginBrowser } from "../dist/desktop/main.js";
 import { serveLocal } from "../dist/desktop/transports.js";
 import { privateDirectory, sessionStore } from "../dist/desktop/vault.js";
 import { installSyntheticRoutes } from "./support/synthetic-routes.mjs";
@@ -30,6 +30,15 @@ const synthetic = {
     expires: -1, secure: true, httpOnly: true, sameSite: "Lax" }],
   origins: [],
 };
+
+test("visible login accepts only the bundled browser or standard Chrome locations", () => {
+  const choose = command => loginBrowser(command, "/test home", "/bundled/browser");
+  const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  assert.equal(choose("login"), "/bundled/browser");
+  assert.equal(choose("login-chrome"), chrome);
+  assert.equal(choose("login-user-chrome"), "/test home" + chrome);
+  assert.throws(() => choose("login /tmp/custom"), /Unknown login browser/);
+});
 
 test("only verified state replaces the encrypted desktop session", async t => {
   const directory = await temporary(t);

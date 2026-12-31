@@ -36,9 +36,20 @@ async function verify(session: SavedSession) {
   }
 }
 
-async function capture(ready: (finish: () => void) => void) {
+// Only the native sign-in dialog selects an installed, signature-checked Chrome.
+// The control pipe accepts fixed choices, never arbitrary executable paths.
+export function loginBrowser(command: string, home: string, bundled: string): string {
+  if (command === "login") return bundled;
+  if (command !== "login-chrome" && command !== "login-user-chrome") throw new Error("Unknown login browser.");
+  const base = command === "login-chrome" ? "/" : home;
+  return join(base, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome");
+}
+
+async function capture(command: string, ready: (finish: () => void) => void) {
   const { chromium } = await import("playwright");
-  const helper = spawn(join(dirname(process.execPath), "mysterium"), ["--login", chromium.executablePath()], {
+  const helper = spawn(join(dirname(process.execPath), "mysterium"), [
+    "--login", loginBrowser(command, homedir(), chromium.executablePath()),
+  ], {
     stdio: ["pipe", "ignore", "ignore", "pipe"],
   });
   const output = helper.stdio[3];
@@ -98,9 +109,9 @@ async function main() {
     if (busy) return;
     busy = true;
     try {
-      if (command === "login") {
+      if (command === "login" || command === "login-chrome" || command === "login-user-chrome") {
         notify("opening");
-        const bytes = await capture(confirm => {
+        const bytes = await capture(command, confirm => {
           finish = confirm;
           notify("signing");
         });

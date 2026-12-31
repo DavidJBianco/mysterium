@@ -7,7 +7,8 @@ included in the build.
 ## Desktop alternative
 
 The [macOS companion preview](DESKTOP.md) runs the same tools directly on
-the host. It has its own encrypted session and asks you to sign in separately.
+the host. Its [sign-in window](DESKTOP.md#first-launch) uses a temporary
+Chrome or bundled browser profile with a separate encrypted session.
 The Docker helper, read-only session volume, stdio entry point and release
 checks remain unchanged. The companion's optional HTTP listener belongs to the
 desktop process. No container port needs to be published.

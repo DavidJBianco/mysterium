@@ -7,6 +7,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { chromium } from "playwright";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -109,12 +111,16 @@ test("packaged HTTP settings enable a loopback client using a separate credentia
   await transport.terminateSession();
 });
 
-test("the private sign-in pipe opens an isolated profile and handles cancellation", { timeout: 10000 }, async t => {
+test("isolated login cleans up on cancellation and its start page supports automatic and manual navigation", { timeout: 25000 }, async t => {
   const home = await mkdtemp("/tmp/mysterium-login-");
   t.after(() => rm(home, { force: true, recursive: true }));
-  // Substitute a shell that only reports its invocation. No real browser or external requests.
+  // Capture only the launch arguments of a synthetic browser. No sign-in or external requests.
   const stub = join(home, "fake-browser");
-  await writeFile(stub, '#!/bin/sh\ncase "$1" in --user-data-dir=*) echo isolated > "$HOME/started";; esac\nexec sleep 5\n', { mode: 0o700 });
+  await writeFile(stub, `#!/bin/sh
+printf '%s\\n' "$@" > "$HOME/args"
+mv "$HOME/args" "$HOME/started"
+exec sleep 15
+`, { mode: 0o700 });
   const child = spawn(join(root, "MacOS/mysterium"), ["--login", stub], {
     cwd, env: { ...env, HOME: home, TMPDIR: home }, stdio: ["pipe", "pipe", "ignore", "pipe"],
   });
@@ -123,8 +129,46 @@ test("the private sign-in pipe opens an isolated profile and handles cancellatio
   for (const pipe of [child.stdout, child.stdio[3]]) pipe.on("data", bytes => { count += bytes.length; });
   const started = join(home, "started");
   for (let i = 0; i < 100 && !existsSync(started); i++) await delay(20);
-  child.stdin.end();
-  assert.equal((await exit)[0], 1);
+  let html, profile;
+  try {
+    const args = (await readFile(started, "utf8")).trim().split("\n");
+    assert.match(args[0], /^--user-data-dir=/);
+    profile = args[0].slice("--user-data-dir=".length);
+    assert.ok(profile.startsWith(home + "/mysterium-auth-browser-"));
+    assert.doesNotMatch(args.join(" "), /remote-debugging|enable-automation|headless/);
+    const path = fileURLToPath(args.at(-1));
+    assert.equal(path, join(profile, "mysterium-start.html"));
+    html = await readFile(path, "utf8");
+  } finally {
+    child.stdin.end();
+    assert.equal((await exit)[0], 1);
+  }
   assert.equal(count, 0);
-  assert.ok(existsSync(started));
+  assert.ok(!existsSync(profile));
+
+  // Test both paths with a completely local stand-in for the destination.
+  const url = "https://www.dndbeyond.com/login";
+  assert.equal(html.split(url).length, 3);
+  const target = "http://127.0.0.1/synthetic-login";
+  const fixture = join(home, "start.html");
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  for (const manual of [false, true]) {
+    const page = await browser.newPage();
+    let requests = 0;
+    await page.route("**/*", async route => {
+      if (route.request().url() === pathToFileURL(fixture).href) return route.continue();
+      if (route.request().url() !== target) return route.abort();
+      requests++;
+      return route.fulfill({ contentType: "text/html", body: "<h1>Local sign-in</h1>" });
+    });
+    const safe = html.replaceAll(url, target);
+    await writeFile(fixture, manual ? safe.replace(/<meta http-equiv="refresh"[^>]+>/, "") : safe);
+    await page.goto(pathToFileURL(fixture).href);
+    if (manual) await page.getByRole("link", { name: "continue to D&D Beyond" }).click({ timeout: 2000 });
+    await page.waitForURL(target, { timeout: 3000 });
+    assert.equal(await page.locator("h1").textContent(), "Local sign-in");
+    assert.equal(requests, 1);
+    await page.close();
+  }
 });

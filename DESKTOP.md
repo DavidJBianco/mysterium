@@ -6,7 +6,8 @@ Docker and a separate browser installation are unnecessary.
 
 The amethyst die above an open book identifies the app. The disk image
 adds a gold download badge. Mysterium opens a welcome window the first
-time you run this version. Later launches start quietly in the menu bar.
+time you run this version. Later launches start quietly in the menu bar
+when Keychain allows access without prompting.
 Choose **Open Mysterium…** from the book icon to manage connections.
 **Show in Dock** adds a Dock icon while the app runs. Clicking it brings
 the window forward.
@@ -25,16 +26,31 @@ if you move the app after setup.
 
 ## First launch
 
-1. Open **Mysterium** from Applications. The welcome window shows the
-   server status and the steps for connecting a client.
-2. Choose **Sign In…** and confirm **Open Browser**. Complete the normal
-   login in the temporary browser window. Keep it open.
-3. Within five minutes choose **Finish Sign-In**. The helper closes the
-   temporary browser and checks the login. Mysterium checks that Playwright
-   can restore it before replacing a previous session.
+1. Open **Mysterium** from Applications. Read the Keychain explanation and
+   choose **Continue** to start the server. macOS may ask for your Mac
+   password to protect the encryption key for your session. If you cancel,
+   you can retry from this window. If **Session saved** appears after an
+   update, you can skip to step 4.
+2. Choose **Sign In…**. Mysterium prefers a signed Google Chrome installation
+   in Applications or your home Applications folder. Choose **Open Chrome**,
+   or **Use Bundled Browser** to use Chrome for Testing. When a suitable
+   Chrome installation is unavailable, **Open Browser** uses the bundled
+   copy automatically. It may show a testing notice or request its own
+   Keychain access.
+3. Complete login in the temporary window. Keep it open and choose
+   **Finish Sign-In** in Mysterium within five minutes. The helper closes
+   the temporary browser and checks the login. Bundled Playwright verifies
+   it before replacing a previous session.
 4. Choose a connection below and restart your AI client. Keep the menu bar
    app running. Choose **Done** to close the window. Try asking your AI
    client which sourcebooks you can access.
+
+Both sign-in options use a fresh temporary profile, separate from your
+everyday browser. A local start page opens D&D Beyond once. If it stays
+on screen, click **continue to D&D Beyond**. If the site itself stays
+blank before you start typing, press **⌘R** in the browser. You can retry
+with **Use Bundled Browser** if Chrome fails. Automated MCP calls always use
+the bundled browser.
 
 Opening Mysterium again brings the management window forward. Only one
 copy runs per macOS user, even if you open a separate development build.
@@ -143,8 +159,9 @@ Do not distribute this development image as a signed release.
 The native smoke check uses a test key, isolated preferences and a temporary
 home. It checks welcome and quiet launches, reopening from a separate copy,
 and the single-instance lock while the server is stopped. It renders the
-welcome view at `bin/artwork/Mysterium-welcome.png`. It
-does not access real Keychain entries or exercise interactive login.
+Keychain explanation and setup view at `bin/artwork/Mysterium-keychain.png`
+and `bin/artwork/Mysterium-welcome.png`. It does not access real Keychain
+entries or exercise interactive login.
 See [live testing](LIVE_TESTING.md#desktop-preview-suite) for separate
 opt-in account verification. Before distributing the preview, verify real
 Keychain persistence across restarts, browser sign-in and both client

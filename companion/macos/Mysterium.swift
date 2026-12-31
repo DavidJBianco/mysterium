@@ -37,6 +37,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     var hasWorker: Bool { worker != nil }
     @Published private(set) var showInDock = false
     private var restarting = false
+    @Published private(set) var needsKeychain = false
     @Published private(set) var state = "Stopped"
     @Published private(set) var session = "Session unchecked"
     @Published private(set) var running = false
@@ -73,8 +74,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         menu.autoenablesItems = false
         item.menu = menu
         signal(SIGPIPE, SIG_IGN)
-        if !settings.bool(forKey: "hasSeenWelcome") { showWindow() }
-        start()
+        if settings.bool(forKey: "didExplainKeychain") {
+            startWorker(interactive: false)
+        } else {
+            explainKeychain()
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -84,7 +88,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
     @objc func showWindow() {
         if window == nil {
-            let welcome = !settings.bool(forKey: "hasSeenWelcome")
+            let welcome = !settings.bool(forKey: "didExplainKeychain")
             let dashboard = Dashboard(companion: self, welcome: welcome)
             let host = NSHostingController(rootView: dashboard)
             let panel = NSWindow(contentViewController: host)
@@ -104,7 +108,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         NSApp.activate(ignoringOtherApps: true)
         #endif
         window?.makeKeyAndOrderFront(nil)
-        settings.set(true, forKey: "hasSeenWelcome")
     }
 
     func windowWillClose(_ notification: Notification) { window = nil }
@@ -128,11 +131,38 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         #endif
     }
 
+    private func explainKeychain() {
+        needsKeychain = true
+        state = "Waiting for Keychain access"
+        showWindow()
+    }
+
     @objc func start() {
+        if needsKeychain { showWindow(); return }
+        startWorker(interactive: true)
+    }
+
+    func continueSetup() {
+        guard needsKeychain else { return }
+        startWorker(interactive: true)
+    }
+
+    private func startWorker(interactive: Bool) {
         guard worker == nil else { return }
+        var config: [String: Any]
         do {
-            var config: [String: Any] = ["key": try Keychain.secret("session-key")]
-            if http { config["http"] = ["port": port, "token": try Keychain.secret("http-token")] }
+            config = ["key": try Keychain.secret("session-key", interactive: interactive)]
+            if http {
+                config["http"] = ["port": port, "token": try Keychain.secret("http-token", interactive: interactive)]
+            }
+        } catch {
+            explainKeychain()
+            if interactive { state = "Keychain unavailable · try again" }
+            return
+        }
+        needsKeychain = false
+        settings.set(true, forKey: "didExplainKeychain")
+        do {
             var message = try JSONSerialization.data(withJSONObject: config)
             message.append(10)
             let process = Process()
@@ -214,6 +244,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         add("Open Mysterium…", #selector(showWindow))
         menu.addItem(.separator())
         add("Mysterium · " + state)
+        if needsKeychain {
+            menu.addItem(.separator())
+            add("Quit Mysterium", #selector(quit))
+            return
+        }
         if running {
             add("\(clients) clients · Browser " + (active ? "active" : "idle"))
             add(session)
@@ -246,9 +281,22 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         catch { state = "Connection lost" }
     }
     @objc func login() {
-        if signing {
-            send("finish")
-        } else if alert("Sign in to D&D Beyond", "Use the browser window that opens. Once signed in, choose Finish Sign-In in Mysterium within five minutes. A successful sign-in disconnects existing MCP clients.", confirm: "Open Browser") {
+        if signing { send("finish"); return }
+        guard running && !busy else { return }
+        let chrome = LoginBrowser.installedChrome(home: home)
+        let dialog = NSAlert()
+        dialog.messageText = "Sign in to D&D Beyond"
+        let browser = chrome == nil ? "the bundled Chrome for Testing" : "Google Chrome"
+        dialog.informativeText = "Mysterium will open " + browser +
+            " with a temporary profile. If the page stays blank, press ⌘R. Leave the window open and choose Finish Sign-In in Mysterium within five minutes. Signing in disconnects existing MCP clients."
+        dialog.addButton(withTitle: chrome == nil ? "Open Browser" : "Open Chrome")
+        dialog.addButton(withTitle: "Cancel")
+        if chrome != nil { dialog.addButton(withTitle: "Use Bundled Browser") }
+        NSApp.activate(ignoringOtherApps: true)
+        let result = dialog.runModal()
+        if result == .alertFirstButtonReturn, let chrome {
+            send(chrome.rawValue)
+        } else if result == .alertFirstButtonReturn || result == .alertThirdButtonReturn {
             send("login")
         }
     }

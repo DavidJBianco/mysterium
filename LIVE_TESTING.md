@@ -55,6 +55,13 @@ session. The test runner never opens Keychain or exports browser state.
 A stopped or signed-out companion should fail without starting login.
 This command stays separate from CI and the Docker release gate.
 
+For the separately authorized manual desktop sign-in check, confirm the
+Keychain explanation appears before the first prompt. Check both installed
+Chrome and the bundled fallback with disposable profiles, confirm that the
+login page loads, then finish sign-in and look for **Session verified**.
+Quit and reopen to check session reuse. Record only the browser choice,
+prompt counts and pass or fail. Never record passwords or browser state.
+
 ## Host diagnostic suite
 
 The secondary host suite requires an external Playwright storage-state file:
