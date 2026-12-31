@@ -1,5 +1,6 @@
 import { AuthenticationRequiredError, SessionCheckError, verifyContextAuthentication } from "../session-state.js";
 const signIn = "Open the Mysterium menu bar app, choose Sign In to D&D Beyond, then reconnect your MCP client and retry.";
+export const defaultIdleMinutes = 10;
 export async function launchDesktopBrowser() {
     const { chromium } = await import("playwright");
     // Use Playwright's matching full browser for both modes. An explicit path
@@ -14,12 +15,18 @@ export class DesktopBrowser {
     status;
     browser;
     owners = new Set();
-    constructor(store, idleMs = 60_000, launch = launchDesktopBrowser, verify = verifyContextAuthentication, status = () => { }) {
+    timers = new Map();
+    constructor(store, idleMs = defaultIdleMinutes * 60_000, launch = launchDesktopBrowser, verify = verifyContextAuthentication, status = () => { }) {
         this.store = store;
         this.idleMs = idleMs;
         this.launch = launch;
         this.verify = verify;
         this.status = status;
+    }
+    setIdleMs(ms) {
+        this.idleMs = ms;
+        for (const schedule of this.timers.values())
+            schedule();
     }
     acquire() {
         if (!this.browser) {
@@ -45,8 +52,9 @@ export class DesktopBrowser {
             return;
         const closing = this.browser;
         this.browser = undefined;
-        this.status(false);
         await closing.then(browser => browser.close()).catch(() => undefined);
+        if (!this.browser)
+            this.status(false);
     }
     // A one-shot check owns an isolated context in the same browser as MCP.
     // Release it immediately, without waiting for the normal idle timeout.
@@ -68,6 +76,10 @@ export class DesktopBrowser {
     client(report) {
         let context;
         let timer;
+        const cancelIdle = () => {
+            clearTimeout(timer);
+            this.timers.delete(client);
+        };
         let closed = false;
         let queue = Promise.resolve();
         const discard = async () => {
@@ -78,7 +90,7 @@ export class DesktopBrowser {
         };
         const client = {
             run: (operation) => {
-                clearTimeout(timer);
+                cancelIdle();
                 const task = queue.then(async () => {
                     if (closed)
                         throw new Error("Client disconnected.");
@@ -132,8 +144,18 @@ export class DesktopBrowser {
                 });
                 const done = () => {
                     if (queue === tail && !closed && this.owners.has(client)) {
-                        timer = setTimeout(() => { queue = queue.then(discard); }, this.idleMs);
-                        timer.unref();
+                        const finished = performance.now();
+                        const schedule = () => {
+                            clearTimeout(timer);
+                            const remaining = this.idleMs - (performance.now() - finished);
+                            timer = setTimeout(() => {
+                                this.timers.delete(client);
+                                queue = queue.then(discard);
+                            }, Math.max(0, remaining));
+                            timer.unref();
+                        };
+                        this.timers.set(client, schedule);
+                        schedule();
                     }
                 };
                 const tail = task.then(done, done);
@@ -142,7 +164,7 @@ export class DesktopBrowser {
             },
             close: () => {
                 closed = true;
-                clearTimeout(timer);
+                cancelIdle();
                 return queue.then(discard);
             },
         };

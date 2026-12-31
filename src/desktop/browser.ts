@@ -4,6 +4,7 @@ import { AuthenticationRequiredError, SessionCheckError, verifyContextAuthentica
 import type { SessionStore } from "./vault.js";
 
 const signIn = "Open the Mysterium menu bar app, choose Sign In to D&D Beyond, then reconnect your MCP client and retry.";
+export const defaultIdleMinutes = 10;
 export type SessionResult = "verified" | "expired" | "unavailable";
 export async function launchDesktopBrowser() {
   const { chromium } = await import("playwright");
@@ -19,14 +20,20 @@ export interface ClientBrowser extends BrowserScope {
 export class DesktopBrowser {
   private browser?: Promise<Browser>;
   private readonly owners = new Set<ClientBrowser>();
+  private readonly timers = new Map<ClientBrowser, () => void>();
 
   constructor(
     private readonly store: Pick<SessionStore, "load">,
-    private readonly idleMs = 60_000,
+    private idleMs = defaultIdleMinutes * 60_000,
     private readonly launch = launchDesktopBrowser,
     private readonly verify = verifyContextAuthentication,
     private readonly status: (active: boolean) => void = () => {},
   ) {}
+
+  setIdleMs(ms: number) {
+    this.idleMs = ms;
+    for (const schedule of this.timers.values()) schedule();
+  }
 
   private acquire() {
     if (!this.browser) {
@@ -51,8 +58,8 @@ export class DesktopBrowser {
     if (this.owners.size || !this.browser) return;
     const closing = this.browser;
     this.browser = undefined;
-    this.status(false);
     await closing.then(browser => browser.close()).catch(() => undefined);
+    if (!this.browser) this.status(false);
   }
 
   // A one-shot check owns an isolated context in the same browser as MCP.
@@ -74,6 +81,10 @@ export class DesktopBrowser {
   client(report?: (result: SessionResult) => void): ClientBrowser {
     let context: BrowserContext | undefined;
     let timer: NodeJS.Timeout | undefined;
+    const cancelIdle = () => {
+      clearTimeout(timer);
+      this.timers.delete(client);
+    };
     let closed = false;
     let queue = Promise.resolve();
     const discard = async () => {
@@ -84,7 +95,7 @@ export class DesktopBrowser {
     };
     const client: ClientBrowser = {
       run: <T>(operation: (context: BrowserContext) => Promise<T>) => {
-        clearTimeout(timer);
+        cancelIdle();
         const task = queue.then(async () => {
           if (closed) throw new Error("Client disconnected.");
           try {
@@ -125,8 +136,18 @@ export class DesktopBrowser {
         });
         const done = () => {
           if (queue === tail && !closed && this.owners.has(client)) {
-            timer = setTimeout(() => { queue = queue.then(discard); }, this.idleMs);
-            timer.unref();
+            const finished = performance.now();
+            const schedule = () => {
+              clearTimeout(timer);
+              const remaining = this.idleMs - (performance.now() - finished);
+              timer = setTimeout(() => {
+                this.timers.delete(client);
+                queue = queue.then(discard);
+              }, Math.max(0, remaining));
+              timer.unref();
+            };
+            this.timers.set(client, schedule);
+            schedule();
           }
         };
         const tail = task.then(done, done);
@@ -135,7 +156,7 @@ export class DesktopBrowser {
       },
       close: () => {
         closed = true;
-        clearTimeout(timer);
+        cancelIdle();
         return queue.then(discard);
       },
     };

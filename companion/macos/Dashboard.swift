@@ -167,6 +167,13 @@ struct Dashboard: View {
                 Button("Rotate Bearer Token…", action: companion.rotate).disabled(companion.busy)
             }
             Divider()
+            Picker("Browser Idle Timeout", selection: Binding(
+                get: { companion.idleMinutes }, set: companion.setIdleMinutes)) {
+                ForEach(Companion.idleChoices, id: \.self) { minutes in
+                    Text(Companion.idleLabel(minutes)).tag(minutes)
+                }
+            }
+            .pickerStyle(.menu)
             Toggle("Show in Dock", isOn: Binding(get: { companion.showInDock }, set: { _ in companion.toggleDock() }))
             if companion.hasWorker {
                 Button("Stop Server", action: companion.stop)

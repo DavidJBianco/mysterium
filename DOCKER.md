@@ -11,6 +11,8 @@ the host. Its [sign-in window](DESKTOP.md#first-launch) uses a temporary
 Chrome or bundled browser profile with a separate encrypted session.
 The companion [checks its saved session at launch](DESKTOP.md#session-checks-and-recovery).
 Both this check and **Sign Out…** leave the Docker session intact.
+The [browser idle timeout](DESKTOP.md#browser-and-account-lifetime) applies
+only to the desktop companion.
 The Docker helper, read-only session volume, stdio entry point and release
 checks remain unchanged. The companion's optional HTTP listener belongs to the
 desktop process. No container port needs to be published.

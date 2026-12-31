@@ -1,71 +1,28 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { lstat, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { AuthenticationRequiredError, MAX_SESSION_BYTES, validateStorageState } from "../session-state.js";
-import { DesktopBrowser, type SessionResult } from "./browser.js";
-import { privateDirectory, sessionStore, type SavedSession, type SessionStore } from "./vault.js";
+import { AuthenticationRequiredError } from "../session-state.js";
+import { defaultIdleMinutes, type SessionResult } from "./browser.js";
+import { privateDirectory, sessionStore } from "./vault.js";
+import { BrowserWorker } from "./worker-host.js";
 import { serveLocal } from "./transports.js";
+
+function validMinutes(minutes: number) {
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= 60;
+}
 
 // This startup line comes from the native launcher, never from MCP. Keep the
 // schema and SDK modules unloaded while the companion has no clients.
 function startup(line: string) {
-  const config = JSON.parse(line) as { key: string; http?: { port: number; token: string } };
+  const config = JSON.parse(line) as { key: string; idleMinutes?: number; http?: { port: number; token: string } };
   if (typeof config?.key !== "string") throw new Error("Missing companion key.");
+  if (config.idleMinutes !== undefined && !validMinutes(config.idleMinutes)) throw new Error("Invalid idle timeout.");
   const { http } = config;
   if (http !== undefined && (!Number.isInteger(http.port) || http.port < 1024 || http.port > 65535 ||
       typeof http.token !== "string" || http.token.length < 32)) throw new Error("Invalid local HTTP settings.");
   return config;
-}
-
-export async function acceptLogin(store: SessionStore, bytes: Buffer, check: (session: SavedSession) => Promise<void>) {
-  const state = validateStorageState(bytes) as unknown as SavedSession;
-  await check(state);
-  await store.save(bytes);
-}
-
-async function verify(session: SavedSession) {
-  const browser = new DesktopBrowser({ load: async () => session });
-  try {
-    await browser.client().run(async () => {});
-  } finally {
-    await browser.close();
-  }
-}
-
-// Only the native sign-in dialog selects an installed, signature-checked Chrome.
-// The control pipe accepts fixed choices, never arbitrary executable paths.
-export function loginBrowser(command: string, home: string, bundled: string): string {
-  if (command === "login") return bundled;
-  if (command !== "login-chrome" && command !== "login-user-chrome") throw new Error("Unknown login browser.");
-  const base = command === "login-chrome" ? "/" : home;
-  return join(base, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome");
-}
-
-async function capture(command: string, ready: (finish: () => void) => void) {
-  const { chromium } = await import("playwright");
-  const helper = spawn(join(dirname(process.execPath), "mysterium"), [
-    "--login", loginBrowser(command, homedir(), chromium.executablePath()),
-  ], {
-    stdio: ["pipe", "ignore", "ignore", "pipe"],
-  });
-  const output = helper.stdio[3];
-  if (!output || !("read" in output)) throw new Error("Missing sign-in pipe.");
-  const chunks: Buffer[] = [];
-  let size = 0;
-  output.on("data", (chunk: Buffer) => {
-    size += chunk.length;
-    if (size > MAX_SESSION_BYTES) helper.kill();
-    else chunks.push(chunk);
-  });
-  helper.stdin?.on("error", () => {});
-  ready(() => helper.stdin?.end("\n"));
-  const [code] = await once(helper, "close");
-  if (code !== 0 || size > MAX_SESSION_BYTES) throw new Error("Sign-in failed.");
-  return Buffer.concat(chunks);
 }
 
 // The app owns this private control pipe. No MCP client can send commands here.
@@ -83,7 +40,7 @@ async function main() {
   });
   if (previous?.isSocket()) await rm(socket);
   const notify = (event: string) => process.stdout.write(event + "\n");
-  const browser = new DesktopBrowser(store, 60_000, undefined, undefined, active => notify(active ? "active" : "idle"));
+  const browser = new BrowserWorker(config.key, (config.idleMinutes ?? defaultIdleMinutes) * 60_000, notify, report);
   let busy = false;
   let clientResult: SessionResult | undefined;
   function report(result: SessionResult) {
@@ -92,12 +49,12 @@ async function main() {
     else if (clientResult !== "expired") clientResult = result;
   }
   const server = await serveLocal({
-    socket, http: config.http, client: () => browser.client(report),
+    socket, http: config.http, client: () => browser.client(),
     count: clients => notify("clients " + clients),
   });
-  const shutdown = async () => {
+  const shutdown = () => {
     server.close();
-    await browser.close();
+    browser.close();
     process.exit(0);
   };
   process.once("SIGTERM", () => void shutdown());
@@ -105,11 +62,16 @@ async function main() {
   notify("ready");
   notify(await store.load().then(() => "saved", error =>
     error instanceof AuthenticationRequiredError ? "expired" : "missing"));
-  let finish: (() => void) | undefined;
+  let signing = false;
   async function handle(command: string) {
-    if (command === "finish" && finish) {
-      finish();
-      finish = undefined;
+    if (command.startsWith("timeout ")) {
+      const minutes = Number(command.slice(8));
+      if (validMinutes(minutes)) browser.setIdleMs(minutes * 60_000);
+      return;
+    }
+    if (command === "finish" && signing) {
+      browser.finish();
+      signing = false;
       notify("checking");
       return;
     }
@@ -119,16 +81,15 @@ async function main() {
     try {
       if (command === "login" || command === "login-chrome" || command === "login-user-chrome") {
         notify("opening");
-        const bytes = await capture(command, confirm => {
-          finish = confirm;
-          notify("signing");
-        });
-        await acceptLogin(store, bytes, verify);
+        signing = true;
+        await browser.login(command);
         server.disconnect();
+        browser.close();
         notify("verified");
       } else if (command === "forget") {
         await store.forget();
         server.disconnect();
+        browser.close();
         notify("missing");
       } else if (command === "verify") {
         notify("checking");
@@ -141,12 +102,12 @@ async function main() {
     } catch {
       notify(command === "forget" ? "forgetFailed" : "failed");
     } finally {
-      finish = undefined;
+      signing = false;
       busy = false;
     }
   }
   for await (const command of input) void handle(command);
-  await shutdown();
+  shutdown();
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

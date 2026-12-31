@@ -1,11 +1,14 @@
-import type { ClientBrowser } from "./browser.js";
+import type { BrowserScope } from "../index.js";
+import type { BrowserExecutor } from "../browser-operations.js";
 interface LocalOptions {
     socket: string;
     http?: {
         port: number;
         token: string;
     };
-    client: () => ClientBrowser;
+    client: () => (BrowserScope | BrowserExecutor) & {
+        close(): void;
+    };
     count?: (clients: number) => void;
 }
 export declare function serveLocal(options: LocalOptions): Promise<{

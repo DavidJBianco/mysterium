@@ -76,6 +76,23 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     @Published private(set) var active = false
     @Published private(set) var http = false
     @Published private(set) var port = 47831
+    static let idleChoices = [1, 5, 10, 15, 30, 60]
+    @Published private(set) var idleMinutes = 10
+
+    static func idleLabel(_ minutes: Int) -> String {
+        minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+
+    func setIdleMinutes(_ minutes: Int) {
+        guard Self.idleChoices.contains(minutes), minutes != idleMinutes else { return }
+        if hasWorker && !send("timeout \(minutes)") { return }
+        idleMinutes = minutes
+        settings.set(minutes, forKey: "idleMinutes")
+    }
+
+    @objc private func selectIdleTimeout(_ sender: NSMenuItem) {
+        setIdleMinutes(sender.tag)
+    }
 
     func claimInstance() -> Bool {
         if instance != nil { return true }
@@ -91,6 +108,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings.register(defaults: ["port": 47831])
         port = settings.integer(forKey: "port")
+        let savedIdle = settings.integer(forKey: "idleMinutes")
+        if Self.idleChoices.contains(savedIdle) { idleMinutes = savedIdle }
         http = settings.bool(forKey: "http")
         showInDock = settings.bool(forKey: "showInDock")
         let mark = NSImage(contentsOf: root.appendingPathComponent("Resources/Menu.svg"))
@@ -180,7 +199,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         guard worker == nil else { return }
         var config: [String: Any]
         do {
-            config = ["key": try Keychain.secret("session-key", interactive: interactive)]
+            config = ["key": try Keychain.secret("session-key", interactive: interactive), "idleMinutes": idleMinutes]
             if http {
                 config["http"] = ["port": port, "token": try Keychain.secret("http-token", interactive: interactive)]
             }
@@ -316,6 +335,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             add("Change Port…", #selector(changePort), !busy)
         }
         menu.addItem(.separator())
+        let timeout = menu.addItem(withTitle: "Browser Idle Timeout", action: nil, keyEquivalent: "")
+        let choices = NSMenu()
+        for minutes in Self.idleChoices {
+            let option = choices.addItem(withTitle: Self.idleLabel(minutes), action: #selector(selectIdleTimeout(_:)), keyEquivalent: "")
+            option.tag = minutes
+            option.target = self
+            option.state = idleMinutes == minutes ? .on : .off
+        }
+        timeout.submenu = choices
         add("Show in Dock", #selector(toggleDock))
         menu.items.last?.state = showInDock ? .on : .off
         if worker == nil { add("Start Server", #selector(start)) }

@@ -12,35 +12,27 @@ import { gzipSync } from "node:zlib";
 import type { BrowserContext } from "playwright";
 import { z } from "zod";
 
+import { perform, type Arguments, type BrowserExecutor, type Operation, type Result } from "./browser-operations.js";
 import { closeBrowser, getAuthenticatedContext } from "./browser.js";
 import {
-  getCharacter,
-  getCharacterPortrait,
-  listCharacters,
   type CharacterPortraitDependencies,
   validateCharacterListRequest,
 } from "./tools/character.js";
 import {
-  acquireCharacterPdf,
   CharacterPdfStore,
   PDF_CHUNK_BYTES,
   type CharacterPdfDependencies,
 } from "./tools/character-pdf.js";
-import { getCampaign, listMyCampaigns, validateCampaignListRequest } from "./tools/campaign.js";
+import { validateCampaignListRequest } from "./tools/campaign.js";
 import {
-  capturePageScreenshot,
   MAX_SCREENSHOT_SELECTOR_CHARS,
-  readPage,
   SERVER_PAGE_MAX_CHARS,
   validatePageContentRequest,
   validatePageScreenshotRequest,
 } from "./tools/navigate.js";
-import { search, validateSearchContinuation } from "./tools/search.js";
-import { listLibrary, readBook, SERVER_MAX_CHARS, validateReadBookRequest } from "./tools/library.js";
+import { validateSearchContinuation } from "./tools/search.js";
+import { SERVER_MAX_CHARS, validateReadBookRequest } from "./tools/library.js";
 import {
-  extractStatBlock,
-  getStatBlock,
-  resolveStatBlock,
   validateStatBlockRequest,
   type StatBlockRequest,
 } from "./tools/stat-block.js";
@@ -94,11 +86,14 @@ function statBlockRequest(query?: string, creatureId?: string, legacy?: "include
 }
 
 export function createServer(
-  provider: BrowserContextProvider | BrowserScope = getSharedContext,
+  provider: BrowserContextProvider | BrowserScope | BrowserExecutor = getSharedContext,
   options: ServerOptions = {}
 ) {
-  const withBrowser = <T>(operation: (context: BrowserContext) => Promise<T>) =>
-    typeof provider === "function" ? provider().then(operation) : provider.run(operation);
+  const withBrowser = <K extends Operation>(name: K, ...args: Arguments<K>): Result<K> => {
+    if (typeof provider !== "function" && "execute" in provider) return provider.execute(name, args);
+    const run = (context: BrowserContext) => perform(context, name, args);
+    return typeof provider === "function" ? provider().then(run) : provider.run(run);
+  };
   const authentication = typeof provider === "function"
     ? "Authentication is managed on the Docker host with mysterium-auth login; authenticated tool errors explain when the user must run it."
     : "Sign in using the Mysterium menu bar app. Each client has its own page. After browser idle shutdown, reopen a page by URL before continuing.";
@@ -150,7 +145,7 @@ server.registerTool(
         refresh,
       };
       validateCharacterListRequest(request);
-      return jsonToolResult(await withBrowser((context) => listCharacters(context, request)));
+      return jsonToolResult(await withBrowser("listCharacters", request));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to list characters: ${msg}` }], isError: true };
@@ -176,7 +171,7 @@ server.registerTool(
   },
   async ({ character_id }) => {
     try {
-      return jsonToolResult(await withBrowser((context) => getCharacter(context, character_id)));
+      return jsonToolResult(await withBrowser("getCharacter", character_id));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to get character: ${msg}` }], isError: true };
@@ -202,7 +197,7 @@ server.registerTool(
   },
   async ({ character_id }) => {
     try {
-      const portrait = await withBrowser((context) => getCharacterPortrait(context, character_id, options.characterPortraitDependencies));
+      const portrait = await withBrowser("getCharacterPortrait", character_id, options.characterPortraitDependencies);
       const text = JSON.stringify(portrait.metadata, null, 2);
       if (portrait.bytes === null || portrait.metadata.mimeType === null) {
         return { content: [{ type: "text" as const, text }], structuredContent: portrait.metadata };
@@ -257,7 +252,7 @@ registerAppTool(
       };
     }
     try {
-      const pdf = await withBrowser((context) => acquireCharacterPdf(context, character_id, options.characterPdfDependencies));
+      const pdf = await withBrowser("acquireCharacterPdf", character_id, options.characterPdfDependencies);
       const metadata = characterPdfStore.put(pdf);
       const compressedPdf = gzipSync(pdf.bytes, { level: 9 });
       return {
@@ -361,7 +356,7 @@ server.registerTool(
     try {
       const request = statBlockRequest(query, creature_id, legacy);
       validateStatBlockRequest(request);
-      const result = await withBrowser((context) => getStatBlock(context, request));
+      const result = await withBrowser("getStatBlock", request);
       return jsonToolResult(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Stat block lookup failed.";
@@ -402,13 +397,7 @@ registerAppTool(
       };
     }
     try {
-      const { resolution, statBlock } = await withBrowser(async (context) => {
-        const resolution = await resolveStatBlock(context, request);
-        const statBlock = resolution.kind === "resolved"
-          ? await extractStatBlock(context, resolution.candidate.id, resolution.candidate.url)
-          : undefined;
-        return { resolution, statBlock };
-      });
+      const { resolution, statBlock } = await withBrowser("viewStatBlock", request);
       const summary = resolution.kind === "resolved"
         ? `Ready to display ${resolution.candidate.name}.`
         : resolution.kind === "candidates"
@@ -451,7 +440,7 @@ registerAppTool(
   },
   async ({ creature_id, creature_url }) => {
     try {
-      const result = await withBrowser((context) => extractStatBlock(context, creature_id, creature_url));
+      const result = await withBrowser("extractStatBlock", creature_id, creature_url);
       return {
         content: [{ type: "text", text: `Loaded ${result.creature.name} for the stat-block viewer.` }],
         structuredContent: result,
@@ -499,11 +488,11 @@ server.registerTool(
   },
   async ({ campaign_id, include_private_notes, include_invite_link, include_administration_links }) => {
     try {
-      return jsonToolResult(await withBrowser((context) => getCampaign(context, campaign_id, {
+      return jsonToolResult(await withBrowser("getCampaign", campaign_id, {
         includePrivateNotes: include_private_notes,
         includeInviteLink: include_invite_link,
         includeAdministrationLinks: include_administration_links,
-      })));
+      }));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to get campaign: ${msg}` }], isError: true };
@@ -553,7 +542,7 @@ server.registerTool(
         refresh,
       };
       validateCampaignListRequest(request);
-      return jsonToolResult(await withBrowser((context) => listMyCampaigns(context, request)));
+      return jsonToolResult(await withBrowser("listMyCampaigns", request));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to list campaigns: ${msg}` }], isError: true };
@@ -585,7 +574,7 @@ server.registerTool(
     try {
       const request = { url, cursor, maxChars: max_chars };
       validatePageContentRequest(request);
-      return jsonToolResult(await withBrowser((context) => readPage(context, request)));
+      return jsonToolResult(await withBrowser("readPage", request));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to read page: ${msg}` }], isError: true };
@@ -614,7 +603,7 @@ server.registerTool(
     try {
       const request = { scope, selector };
       validatePageScreenshotRequest(request);
-      const screenshot = await withBrowser((context) => capturePageScreenshot(context, request));
+      const screenshot = await withBrowser("capturePageScreenshot", request);
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(screenshot.metadata, null, 2) },
@@ -663,7 +652,7 @@ server.registerTool(
     try {
       const options = { bookSlug: book_slug, legacy, limit, cursor, refresh };
       validateSearchContinuation(query, category ?? "all", source_scope, options);
-      const results = await withBrowser((context) => search(context, query, category ?? "all", source_scope, options));
+      const results = await withBrowser("search", query, category ?? "all", source_scope, options);
       return jsonToolResult(results);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -684,7 +673,7 @@ server.registerTool(
   },
   async ({ refresh }) => {
     try {
-      const books = await withBrowser((context) => listLibrary(context, { refresh }));
+      const books = await withBrowser("listLibrary", { refresh });
       return jsonToolResult(books);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -743,7 +732,7 @@ server.registerTool(
         maxChars: max_chars,
       };
       validateReadBookRequest(request);
-      const content = await withBrowser((context) => readBook(context, request));
+      const content = await withBrowser("readBook", request);
       return jsonToolResult(content);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

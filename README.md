@@ -60,8 +60,10 @@ and retry. If verification is unavailable, check your connection and choose
 another copy from a different folder.
 
 Multiple clients can use the same account concurrently. Each has a separate
-browser context. Mysterium closes idle contexts after one minute and quits
-Chromium when the last one closes. The app saves an encrypted session under
+browser context. **Settings → Browser Idle Timeout** defaults to 10 minutes.
+When the last context closes, Chromium and the Playwright worker exit.
+The next browser request starts them again over the same MCP connection.
+The app saves an encrypted session under
 `~/.config/mysterium/desktop/` and keeps the key in macOS Keychain.
 With a saved or verified session, choose **Sign Out…** and confirm to remove
 the desktop login and disconnect Mysterium clients. Your browser stays signed in.

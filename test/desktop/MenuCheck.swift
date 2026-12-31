@@ -161,6 +161,14 @@ struct MenuCheck {
                     precondition(titles.contains("Sign In to D&D Beyond…"))
                     precondition(titles.contains("Streamable HTTP"))
                     precondition(menu.item(withTitle: "Show in Dock")?.state == .off)
+                    let timeout = menu.item(withTitle: "Browser Idle Timeout")!.submenu!
+                    let expected = mode == "first" ? 10 : 15
+                    precondition(companion.idleMinutes == expected && timeout.item(withTag: expected)?.state == .on)
+                    let selection = timeout.item(withTag: 15)!
+                    app.sendAction(selection.action!, to: selection.target, from: selection)
+                    companion.setIdleMinutes(0)
+                    precondition(companion.idleMinutes == 15 && companion.running)
+                    precondition(settings.integer(forKey: "idleMinutes") == 15)
                     precondition(companion.menuIcon?.isTemplate == true)
                     precondition(companion.menuIcon?.size == NSSize(width: 18, height: 18))
                     if mode == "first" {

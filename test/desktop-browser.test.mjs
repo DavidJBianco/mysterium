@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fork } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -12,11 +13,11 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { chromium } from "playwright";
 import { AuthenticationRequiredError, verifyContextAuthentication } from "../dist/session-state.js";
-import { DesktopBrowser } from "../dist/desktop/browser.js";
-import { acceptLogin, loginBrowser } from "../dist/desktop/main.js";
+import { BrowserWorker } from "../dist/desktop/worker-host.js";
+import { DesktopBrowser, defaultIdleMinutes } from "../dist/desktop/browser.js";
+import { acceptLogin, loginBrowser } from "../dist/desktop/login.js";
 import { serveLocal } from "../dist/desktop/transports.js";
 import { privateDirectory, sessionStore } from "../dist/desktop/vault.js";
-import { installSyntheticRoutes } from "./support/synthetic-routes.mjs";
 import { EXPECTED_TOOLS } from "./support/tool-manifest.mjs";
 
 async function temporary(t) {
@@ -87,6 +88,7 @@ test("browser is lazy, shares launch, queues same-client calls and closes only a
   const active = first.run(async context => { original = context; await pending; });
   const next = first.run(async context => { queued = true; assert.equal(context, original); });
   await second.run(async context => { assert.notEqual(context, original); });
+  pool.setIdleMs(10);
   await delay(60);
   assert.equal(queued, false);
   assert.equal(launches, 1);
@@ -188,28 +190,34 @@ test("local HTTP rejects invalid hosts, origins, bearer credentials and sessions
   assert.equal(await status(url, auth, "POST", Buffer.alloc(1048577)), 413);
 });
 
-test("stdio and two HTTP clients keep independent current pages on a single browser", { timeout: 30000 }, async t => {
-  const socket = join(await temporary(t), "mcp.sock");
+test("stdio and HTTP keep independent pages and connections across worker restarts", { timeout: 30000 }, async t => {
+  assert.equal(defaultIdleMinutes, 10);
+  const home = await temporary(t);
+  const socket = join(home, "mcp.sock");
+  const key = randomBytes(32);
+  const directory = join(home, ".config", "mysterium", "desktop");
+  await privateDirectory(directory);
+  await sessionStore(directory, key).save(Buffer.from(JSON.stringify(synthetic)));
   const token = randomBytes(32).toString("base64");
-  let launches = 0;
-  const pool = new DesktopBrowser({ load: async () => synthetic }, 60000, async () => {
-    launches++;
-    return chromium.launch({ headless: true });
-  }, async context => {
-    await installSyntheticRoutes(context);
-    await context.route("https://www.dndbeyond.com/", route => route.abort("internetdisconnected"));
-    await context.route("**/session-expired", route =>
-      route.fulfill({ contentType: "text/html", body: "<main><a href='/login'>Sign In</a></main>" }));
-  });
-  const reports = [];
-  const service = await serveLocal({ socket, client: () => pool.client(result => reports.push(result)), http: { port: 0, token } });
+  const children = [], reports = [], activity = [];
+  const pool = new BrowserWorker(key.toString("base64"), 60000,
+    event => activity.push(event), result => reports.push(result), () => {
+      const child = fork(new URL("./support/desktop-worker.mjs", import.meta.url), [], {
+        serialization: "advanced", execArgv: [],
+        env: { ...process.env, HOME: home, TEST_CHROMIUM: chromium.executablePath() },
+      });
+      children.push({ child, exit: once(child, "exit") });
+      return child;
+    });
+  const service = await serveLocal({ socket, client: () => pool.client(), http: { port: 0, token } });
   const wire = connect(socket);
   const clients = [];
   t.after(async () => {
     await Promise.all(clients.map(client => client.close()));
     wire.destroy();
     service.close();
-    await pool.close();
+    pool.close();
+    await Promise.all(children.map(c => c.exit));
   });
   await once(wire, "connect");
   const url = new URL("http://127.0.0.1:" + service.address.port + "/mcp");
@@ -224,7 +232,10 @@ test("stdio and two HTTP clients keep independent current pages on a single brow
     assert.match(client.getInstructions(), /menu bar/);
   }
   assert.notEqual(a.sessionId, b.sessionId);
-  assert.equal(launches, 0);
+  assert.equal(children.length, 0);
+  assert.equal(await pool.checkSaved(), "verified");
+  assert.equal((await children[0].exit)[0], 0);
+  assert.deepEqual(activity, ["active", "idle"]);
   const paths = ["/synthetic-page", "/spells", "/monsters"].map(path => "https://www.dndbeyond.com" + path);
   async function read(client, url) {
     const result = await client.callTool({ name: "mysterium_read_page", arguments: url ? { url } : {} });
@@ -232,7 +243,10 @@ test("stdio and two HTTP clients keep independent current pages on a single brow
     return result.structuredContent.page.url;
   }
   assert.deepEqual(await Promise.all(clients.map((client, i) => read(client, paths[i]))), paths);
-  assert.equal(launches, 1);
+  assert.equal(children.length, 2);
+  assert.equal(await pool.checkSaved(), "verified");
+  const capture = await clients[0].callTool({ name: "mysterium_capture_page", arguments: {} });
+  assert.match(capture.content.find(item => item.type === "image").data, /^iVBOR/);
   assert.deepEqual(await Promise.all(clients.map(client => read(client))), paths);
   const outage = await clients[0].callTool({ name: "mysterium_list_library", arguments: {} });
   assert.equal(outage.isError, true);
@@ -252,7 +266,25 @@ test("stdio and two HTTP clients keep independent current pages on a single brow
   }
   assert.equal(await read(clients[0], paths[0]), paths[0]);
   assert.equal(reports.at(-1), "verified");
+  // Shorten running timers, without restarting transports. Reopening with
+  // the same client IDs must work after the old child has actually exited.
   const previous = a.sessionId;
+  pool.setIdleMs(75);
+  assert.equal((await children[1].exit)[0], 0);
+  assert.equal(activity.at(-1), "idle");
+  await clients[1].listTools();
+  assert.equal(children.length, 2);
+  pool.setIdleMs(60000);
+  assert.deepEqual(await Promise.all(clients.map((client, i) => read(client, paths[i]))), paths);
+  assert.equal(a.sessionId, previous);
+  assert.equal(children.length, 3);
+  // Simulate losing the child while a request is outstanding.
+  const pending = pool.client().execute("readPage", [{ url: paths[0] }]);
+  children[2].child.disconnect();
+  await assert.rejects(pending, /worker stopped/);
+  await children[2].exit;
+  assert.equal(await read(clients[2], paths[2]), paths[2]);
+  assert.equal(children.length, 4);
   await a.terminateSession();
   assert.equal(await status(url, { authorization: "Bearer " + token, "mcp-session-id": previous }), 404);
   assert.equal(await read(clients[2]), paths[2]);

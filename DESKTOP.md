@@ -63,8 +63,9 @@ between builds. Hover over the status row to check the running app’s path.
 When the app finds a saved session at launch, it starts serving MCP clients
 immediately and checks the session in the background. This makes one
 read-only visit to D&D Beyond in headless Chromium. The check closes its
-own browser context immediately and quits Chromium if no client is using
-it. Changing HTTP settings or reopening the window won't repeat the check.
+own browser context immediately. Chromium and the Playwright worker exit
+if no client needs them. Changing HTTP settings or reopening the window
+won't repeat the check.
 Choose **Settings → Verify Session** to check again at any time.
 
 | Status | What to do |
@@ -115,12 +116,17 @@ restarts or you sign in or out.
   connection or HTTP session gets its own MCP capabilities, PDF handles,
   Playwright context and current page. Calls using one context run in order.
   HTTP sessions expire after an hour of inactivity.
-- Tool discovery needs no browser. Authenticated browser calls start
-  headless Chromium on demand. A client's context closes after 60 seconds
-  without browser work, even if its MCP connection stays open. The last
-  context closing shuts down Chromium. To resume generic page reading after
-  that, reopen the URL and start a new cursor. Sourcebook reads can resume
-  using the original book, chapter and cursor.
+- Choose **Browser Idle Timeout** in Settings or the menu bar. Options are
+  1, 5, 10 (default), 15, 30 and 60 minutes. Mysterium saves the selection
+  on this Mac and applies it immediately to all clients. Shortening the
+  timeout can close a page that has already been idle that long.
+- Each client's timer starts when its last browser request finishes. Tool
+  discovery and chat messages don't reset it. The last context closing
+  shuts down Chromium and the Playwright worker. The MCP server stays
+  connected and starts a fresh worker on the next browser request.
+  To resume generic page reading after a timeout, reopen the URL and
+  start a new cursor. Sourcebook reads can resume using the original
+  book, chapter and cursor.
 - Only connect trusted apps. Local processes running as your user can
   access the stdio socket. All clients can read content available to your
   account, and an AI provider may receive returned data.
@@ -187,6 +193,8 @@ Keychain persistence across restarts, browser sign-in and both client
 connections on a clean Mac.
 
 The Swift shell provides OS credential storage and process management.
-The TypeScript worker owns encrypted session storage, MCP and browser
-lifetime. Windows and Linux still need native shells, credential providers,
-platform-specific local IPC and packaging.
+The Node server manages MCP connections and starts a separate Playwright
+worker over a private pipe. The worker handles sign-in and browser operations.
+Windows and Linux still need native shells, credential providers,
+platform-specific local IPC and packaging. A possible future optimization
+is to move connection management into Go so Node can also exit while idle.

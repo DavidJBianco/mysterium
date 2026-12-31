@@ -5,12 +5,13 @@ import { createServer as socketServer, type Socket } from "node:net";
 import type { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { createServer } from "../index.js";
-import type { ClientBrowser } from "./browser.js";
+import type { BrowserScope } from "../index.js";
+import type { BrowserExecutor } from "../browser-operations.js";
 
 interface LocalOptions {
   socket: string;
   http?: { port: number; token: string };
-  client: () => ClientBrowser;
+  client: () => (BrowserScope | BrowserExecutor) & { close(): void };
   count?: (clients: number) => void;
 }
 
