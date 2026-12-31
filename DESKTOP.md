@@ -112,7 +112,12 @@ volume. File transfers can strip the Finder metadata from the DMG file.
 The badge on the mounted volume travels inside the image.
 
 The image includes a Retina background and saved Finder icon positions.
-See `bin/artwork/Mysterium-installer-preview.png` for a rendering.
+`bin/artwork/Mysterium-installer-preview.png` is a design rendering.
+After any layout change, eject old copies, open the finished DMG in Finder
+and check that the title, arrow, large icons and both lines of first-launch
+instructions are visible without scrolling. Finder can ignore incomplete
+view settings even when the background file itself opens successfully.
+
 The build mounts the compressed image read-only, checks its layout, verifies
 the app signature and simulates installing and replacing the bundle in a
 temporary Applications folder. After ejecting the image it runs the menu,

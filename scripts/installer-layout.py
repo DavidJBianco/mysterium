@@ -15,7 +15,8 @@ BACKGROUND = ".background/installer.tiff"
 IMAGE_PATH = list(Path(MOUNT, BACKGROUND).parts[1:])
 POSITIONS = {"Mysterium.app": (166, 220), "Applications": (514, 220)}
 WINDOW = {
-    "WindowBounds": "{{160, 120}, {680, 416}}",
+    # Finder includes the 32-point title bar in the 680 x 416 artwork's window.
+    "WindowBounds": "{{160, 120}, {680, 448}}",
     "ShowToolbar": False,
     "ShowSidebar": False,
     "ContainerShowSidebar": False,
@@ -28,6 +29,11 @@ WINDOW = {
 VIEW = {
     "viewOptionsVersion": 1,
     "backgroundType": 2,
+    # Without all three components Finder ignores the entire icon view,
+    # including both the background image and the icon size.
+    "backgroundColorRed": 1.0,
+    "backgroundColorGreen": 1.0,
+    "backgroundColorBlue": 1.0,
     "arrangeBy": "none",
     "gridOffsetX": 0.0,
     "gridOffsetY": 0.0,
@@ -73,6 +79,13 @@ def check(volume):
     with DSStore.open(str(volume / ".DS_Store"), "r") as store:
         root = store["."]
         view = root["icvp"]
+        # Check Finder's requirements independently of the writer's defaults.
+        for channel in ("Red", "Green", "Blue"):
+            value = view.get("backgroundColor" + channel)
+            if not isinstance(value, float) or not 0 <= value <= 1:
+                raise ValueError(f"Missing or invalid Finder background component: {channel}")
+        if not root["bwsp"]["WindowBounds"].endswith("{680, 448}}"):
+            raise ValueError("Expected space for the background and Finder title bar")
         alias = mac_alias.Alias.from_bytes(view.pop("backgroundImageAlias"))
         bookmark = root["pBBk"]
         if root["bwsp"] != WINDOW or view != VIEW or root["icvl"] != (b"type", b"icnv"):
