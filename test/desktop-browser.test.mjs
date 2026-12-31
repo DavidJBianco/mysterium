@@ -11,7 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { chromium } from "playwright";
-import { AuthenticationRequiredError } from "../dist/session-state.js";
+import { AuthenticationRequiredError, verifyContextAuthentication } from "../dist/session-state.js";
 import { DesktopBrowser } from "../dist/desktop/browser.js";
 import { acceptLogin, loginBrowser } from "../dist/desktop/main.js";
 import { serveLocal } from "../dist/desktop/transports.js";
@@ -102,6 +102,39 @@ test("browser is lazy, shares launch, queues same-client calls and closes only a
   await pool.close();
 });
 
+test("saved-session checks release their own context immediately, including during client work", async () => {
+  const activity = [];
+  let outcome = "verified", closed = 0, contexts = 0;
+  const pool = new DesktopBrowser({ load: async () => synthetic }, 60000, async () => {
+    return Object.assign(new EventEmitter(), {
+      newContext: async () => {
+        contexts++;
+        return Object.assign(new EventEmitter(), { close: async () => { contexts--; } });
+      },
+      close: async () => { closed++; },
+    });
+  }, async () => {
+    if (outcome === "expired") throw new AuthenticationRequiredError();
+    if (outcome === "unavailable") throw new Error("network unavailable");
+  }, active => activity.push(active));
+  for (outcome of ["verified", "expired", "unavailable"]) {
+    assert.equal(await pool.checkSaved(), outcome);
+    assert.equal(contexts, 0);
+  }
+  assert.equal(closed, 3);
+  assert.deepEqual(activity, [true, false, true, false, true, false]);
+  outcome = "verified";
+  const client = pool.client();
+  await client.run(async () => {
+    assert.equal(await pool.checkSaved(), "verified");
+    assert.equal(contexts, 1);
+    assert.equal(closed, 3);
+  });
+  await client.close();
+  assert.equal(closed, 4);
+  assert.equal(contexts, 0);
+});
+
 test("a failed launch and an expired session release the browser and allow a retry", async () => {
   let launches = 0;
   let closed = 0;
@@ -162,8 +195,14 @@ test("stdio and two HTTP clients keep independent current pages on a single brow
   const pool = new DesktopBrowser({ load: async () => synthetic }, 60000, async () => {
     launches++;
     return chromium.launch({ headless: true });
-  }, installSyntheticRoutes);
-  const service = await serveLocal({ socket, client: () => pool.client(), http: { port: 0, token } });
+  }, async context => {
+    await installSyntheticRoutes(context);
+    await context.route("https://www.dndbeyond.com/", route => route.abort("internetdisconnected"));
+    await context.route("**/session-expired", route =>
+      route.fulfill({ contentType: "text/html", body: "<main><a href='/login'>Sign In</a></main>" }));
+  });
+  const reports = [];
+  const service = await serveLocal({ socket, client: () => pool.client(result => reports.push(result)), http: { port: 0, token } });
   const wire = connect(socket);
   const clients = [];
   t.after(async () => {
@@ -195,8 +234,45 @@ test("stdio and two HTTP clients keep independent current pages on a single brow
   assert.deepEqual(await Promise.all(clients.map((client, i) => read(client, paths[i]))), paths);
   assert.equal(launches, 1);
   assert.deepEqual(await Promise.all(clients.map(client => read(client))), paths);
+  const outage = await clients[0].callTool({ name: "mysterium_list_library", arguments: {} });
+  assert.equal(outage.isError, true);
+  assert.match(outage.content[0].text, /connection.*retry/i);
+  assert.doesNotMatch(outage.content[0].text, /sign in|expired|Docker/i);
+  assert.equal(reports.at(-1), "unavailable");
+  assert.equal(await read(clients[0], paths[0]), paths[0]);
+  assert.equal(reports.at(-1), "verified");
+  for (const client of clients.slice(0, 2)) {
+    const result = await client.callTool({ name: "mysterium_read_page",
+      arguments: { url: "https://www.dndbeyond.com/session-expired" } });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /expired.*menu bar.*Sign In.*reconnect.*retry/i);
+    assert.doesNotMatch(result.content[0].text, /Docker|mysterium-auth/);
+    assert.equal(reports.at(-1), "expired");
+    assert.equal((await client.listTools()).tools.length, EXPECTED_TOOLS.length);
+  }
+  assert.equal(await read(clients[0], paths[0]), paths[0]);
+  assert.equal(reports.at(-1), "verified");
   const previous = a.sessionId;
   await a.terminateSession();
   assert.equal(await status(url, { authorization: "Bearer " + token, "mcp-session-id": previous }), 404);
   assert.equal(await read(clients[2]), paths[2]);
+});
+
+test("the real context check distinguishes signed out, failed requests and a successful retry offline", async t => {
+  let mode;
+  const pool = new DesktopBrowser({ load: async () => synthetic }, 60000,
+    () => chromium.launch({ headless: true }), async context => {
+      await context.route("**/*", route => {
+        if (mode === "offline") return route.abort("internetdisconnected");
+        if (mode === "outage") return route.fulfill({ status: 503 });
+        if (mode === "blank") return route.fulfill({ contentType: "text/html", body: "<body></body>" });
+        return route.fulfill({ contentType: "text/html",
+          body: mode === "expired" ? "<button>Log In</button>" : "<main>Signed in</main>" });
+      });
+      await verifyContextAuthentication(context);
+    });
+  t.after(() => pool.close());
+  for (mode of ["offline", "outage", "blank", "expired", "verified"]) {
+    assert.equal(await pool.checkSaved(), ["offline", "outage", "blank"].includes(mode) ? "unavailable" : mode);
+  }
 });

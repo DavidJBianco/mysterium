@@ -9,6 +9,8 @@ enum SessionStatus: String {
     case checking = "Checking session…"
     case saved = "Session saved"
     case verified = "Session verified"
+    case expired = "Session expired"
+    case unavailable = "Unable to verify"
     case failed = "Verification failed · sign in again"
     case signingOut = "Signing out…"
     case signOutFailed = "Couldn’t sign out"
@@ -21,7 +23,7 @@ enum SessionStatus: String {
         self == .saved || self == .verified || self == .signOutFailed
     }
 
-    var offersSignIn: Bool { self == .missing || self == .failed }
+    var offersSignIn: Bool { self == .missing || self == .failed || self == .expired }
 }
 
 #if !MENU_CHECK
@@ -60,6 +62,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     var hasWorker: Bool { worker != nil }
     @Published private(set) var showInDock = false
     private var restarting = false
+    // The native app outlives worker restarts caused by changing HTTP settings.
+    private var lastCheck: SessionStatus?
     @Published private(set) var needsKeychain = false
     @Published private(set) var state = "Stopped"
     @Published private(set) var session: SessionStatus = .unchecked
@@ -239,6 +243,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         if restarting { restarting = false; start() }
     }
 
+    private func checked(_ result: SessionStatus) {
+        lastCheck = result
+        hasSavedSession = true
+        session = result
+    }
+
     func receive(_ event: String) {
         switch event {
         case "ready": running = true; state = "Running"
@@ -247,9 +257,19 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         case "opening": session = .opening
         case "signing": session = .signing
         case "checking": session = .checking
-        case "saved": hasSavedSession = true; session = .saved
-        case "missing": hasSavedSession = false; session = .missing
-        case "verified": hasSavedSession = true; session = .verified
+        case "saved":
+            hasSavedSession = true
+            if let lastCheck {
+                session = lastCheck
+            } else {
+                session = .saved
+                lastCheck = .saved
+                verify()
+            }
+        case "missing": lastCheck = nil; hasSavedSession = false; session = .missing
+        case "verified": checked(.verified)
+        case "expired": checked(.expired)
+        case "unavailable": checked(.unavailable)
         case "failed": session = .failed
         case "forgetFailed": session = .signOutFailed
         default:
@@ -280,7 +300,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                 add(signing ? "Finish Sign-In" : "Sign In to D&D Beyond…", #selector(login))
             }
             if hasSavedSession {
-                add("Verify Session", #selector(verify), !busy)
+                add(session == .unavailable ? "Retry Verification" : "Verify Session", #selector(verify), !busy)
                 add("Sign Out…", #selector(signOut), !busy)
             }
         }

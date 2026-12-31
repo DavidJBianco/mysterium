@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { MAX_SESSION_BYTES, validateStorageState } from "../session-state.js";
+import { AuthenticationRequiredError, MAX_SESSION_BYTES, validateStorageState } from "../session-state.js";
 import { DesktopBrowser } from "./browser.js";
 import { privateDirectory, sessionStore } from "./vault.js";
 import { serveLocal } from "./transports.js";
@@ -89,8 +89,17 @@ async function main() {
         await rm(socket);
     const notify = (event) => process.stdout.write(event + "\n");
     const browser = new DesktopBrowser(store, 60_000, undefined, undefined, active => notify(active ? "active" : "idle"));
+    let busy = false;
+    let clientResult;
+    function report(result) {
+        // A tool must not interrupt the native sign-in or sign-out controls.
+        if (!busy)
+            notify(result);
+        else if (clientResult !== "expired")
+            clientResult = result;
+    }
     const server = await serveLocal({
-        socket, http: config.http, client: () => browser.client(),
+        socket, http: config.http, client: () => browser.client(report),
         count: clients => notify("clients " + clients),
     });
     const shutdown = async () => {
@@ -101,9 +110,8 @@ async function main() {
     process.once("SIGTERM", () => void shutdown());
     process.once("SIGINT", () => void shutdown());
     notify("ready");
-    notify(await store.load().then(() => "saved", () => "missing"));
+    notify(await store.load().then(() => "saved", error => error instanceof AuthenticationRequiredError ? "expired" : "missing"));
     let finish;
-    let busy = false;
     async function handle(command) {
         if (command === "finish" && finish) {
             finish();
@@ -114,6 +122,7 @@ async function main() {
         if (busy)
             return;
         busy = true;
+        clientResult = undefined;
         try {
             if (command === "login" || command === "login-chrome" || command === "login-user-chrome") {
                 notify("opening");
@@ -132,8 +141,14 @@ async function main() {
             }
             else if (command === "verify") {
                 notify("checking");
-                await verify(await store.load());
-                notify("verified");
+                const result = await browser.checkSaved();
+                // Prefer a definitive client expiry over a concurrent startup check.
+                if (clientResult === "expired")
+                    notify("expired");
+                else if (result === "unavailable")
+                    notify(clientResult ?? result);
+                else
+                    notify(result);
             }
         }
         catch {

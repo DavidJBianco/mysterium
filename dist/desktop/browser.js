@@ -1,5 +1,5 @@
-import { AuthenticationRequiredError, verifyContextAuthentication } from "../session-state.js";
-const signIn = "Sign in to D&D Beyond from the Mysterium menu bar app, then retry.";
+import { AuthenticationRequiredError, SessionCheckError, verifyContextAuthentication } from "../session-state.js";
+const signIn = "Open the Mysterium menu bar app, choose Sign In to D&D Beyond, then reconnect your MCP client and retry.";
 export async function launchDesktopBrowser() {
     const { chromium } = await import("playwright");
     // Use Playwright's matching full browser for both modes. An explicit path
@@ -48,9 +48,24 @@ export class DesktopBrowser {
         this.status(false);
         await closing.then(browser => browser.close()).catch(() => undefined);
     }
+    // A one-shot check owns an isolated context in the same browser as MCP.
+    // Release it immediately, without waiting for the normal idle timeout.
+    async checkSaved() {
+        const probe = this.client();
+        try {
+            await probe.run(async () => { });
+            return "verified";
+        }
+        catch (error) {
+            return error instanceof AuthenticationRequiredError ? "expired" : "unavailable";
+        }
+        finally {
+            await probe.close();
+        }
+    }
     // Serialize navigation within one conversation. Other clients can work in
     // parallel, each with its own page, cookies, metadata cache and idle timer.
-    client() {
+    client(report) {
         let context;
         let timer;
         let closed = false;
@@ -69,7 +84,11 @@ export class DesktopBrowser {
                         throw new Error("Client disconnected.");
                     try {
                         if (!context) {
-                            const storageState = await this.store.load().catch(() => { throw new AuthenticationRequiredError(); });
+                            const storageState = await this.store.load().catch(error => {
+                                if (error instanceof AuthenticationRequiredError)
+                                    throw error;
+                                throw new Error("No usable D&D Beyond session. " + signIn);
+                            });
                             if (closed)
                                 throw new Error("Client disconnected.");
                             this.owners.add(client);
@@ -80,12 +99,16 @@ export class DesktopBrowser {
                                 candidate.once("close", () => { if (context === candidate)
                                     context = undefined; });
                                 await this.verify(candidate);
+                                if (!closed)
+                                    report?.("verified");
                             }
                             catch (error) {
                                 if (error instanceof AuthenticationRequiredError)
                                     throw error;
+                                if (!closed)
+                                    report?.("unavailable");
                                 await discard();
-                                throw new Error("Could not start or verify the bundled browser. Retry from the Mysterium menu.");
+                                throw new Error("Could not start the bundled browser or verify D&D Beyond. Check your connection and retry from the Mysterium menu.");
                             }
                         }
                         if (closed || !context)
@@ -93,10 +116,18 @@ export class DesktopBrowser {
                         return await operation(context);
                     }
                     catch (error) {
+                        if (error instanceof SessionCheckError) {
+                            if (!closed)
+                                report?.("unavailable");
+                            await discard();
+                            throw error;
+                        }
                         if (!(error instanceof AuthenticationRequiredError))
                             throw error;
+                        if (!closed)
+                            report?.("expired");
                         await discard();
-                        throw new Error(signIn);
+                        throw new AuthenticationRequiredError("Your D&D Beyond session has expired or is invalid. " + signIn);
                     }
                 });
                 const done = () => {
@@ -112,7 +143,7 @@ export class DesktopBrowser {
             close: () => {
                 closed = true;
                 clearTimeout(timer);
-                void queue.then(discard);
+                return queue.then(discard);
             },
         };
         return client;

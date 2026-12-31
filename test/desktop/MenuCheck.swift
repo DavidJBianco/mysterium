@@ -36,9 +36,26 @@ struct MenuCheck {
             companion.menuWillOpen(menu)
             precondition((menu.item(withTitle: "Sign In to D&D Beyond…")?.isEnabled == true) == signIn)
             precondition((menu.item(withTitle: "Sign Out…")?.isEnabled == true) == signOut)
-            precondition((menu.item(withTitle: "Verify Session")?.isEnabled == true) == signOut)
+            let verify = companion.session == .unavailable ? "Retry Verification" : "Verify Session"
+            precondition((menu.item(withTitle: verify)?.isEnabled == true) == signOut)
         }
         checkMenu(signIn: true, signOut: false)
+        // Simulate the worker finding a saved session. Our empty temporary
+        // home makes the actual check inconclusive without accessing a site.
+        companion.receive("saved")
+        precondition(companion.session == .checking && companion.running)
+        checkMenu(signIn: false, signOut: false)
+        for _ in 0..<50 where companion.session == .checking {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(companion.session == .unavailable && companion.hasSavedSession)
+        checkMenu(signIn: false, signOut: true)
+        companion.receive("verified")
+        companion.receive("saved") // A server restart should not start a second check.
+        precondition(companion.session == .verified)
+        companion.receive("expired")
+        precondition(companion.session == .expired && companion.session.offersSignIn)
+        checkMenu(signIn: true, signOut: true)
         companion.receive("opening")
         companion.receive("signing")
         precondition(companion.signing && companion.busy)
@@ -46,7 +63,7 @@ struct MenuCheck {
         precondition(menu.item(withTitle: "Finish Sign-In")?.isEnabled == true)
         companion.receive("checking")
         checkMenu(signIn: false, signOut: false)
-        companion.receive("saved")
+        companion.receive("verified")
         precondition(companion.session.offersSignOut && !companion.session.offersSignIn)
         checkMenu(signIn: false, signOut: true)
         companion.receive("checking")

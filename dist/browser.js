@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "fs";
 import { homedir } from "os";
 import { dirname, isAbsolute, join } from "path";
-import { AuthenticationRequiredError, isLoggedInOnCurrentPage, validateStorageState, verifyContextAuthentication, } from "./session-state.js";
+import { AuthenticationRequiredError, checkSessionPage, validateStorageState, verifyContextAuthentication, } from "./session-state.js";
 const configuredSessionPath = process.env.MYSTERIUM_SESSION_PATH?.trim();
 if (configuredSessionPath && !isAbsolute(configuredSessionPath)) {
     throw new Error("MYSTERIUM_SESSION_PATH must be an absolute path.");
@@ -28,9 +28,7 @@ function readSessionFingerprint() {
         validateStorageState(readFileSync(SESSION_PATH));
         return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
     }
-    catch (error) {
-        if (error instanceof AuthenticationRequiredError)
-            throw error;
+    catch {
         throw new AuthenticationRequiredError();
     }
 }
@@ -89,16 +87,7 @@ export async function getContext(browser) {
     contextSessionFingerprint = fingerprint;
     return contextInstance;
 }
-export async function isLoggedIn(page) {
-    try {
-        await page.goto("https://www.dndbeyond.com", { waitUntil: "domcontentloaded", timeout: 15000 });
-        await page.waitForTimeout(2000);
-        return isLoggedInOnCurrentPage(page);
-    }
-    catch {
-        return false;
-    }
-}
+export { checkSessionPage as isLoggedIn };
 export async function getPage(context) {
     const pages = context.pages();
     if (pages.length > 0)

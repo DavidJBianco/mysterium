@@ -52,8 +52,12 @@ required, choose **Sign In…**, complete the login in a temporary Chrome or
 bundled browser profile and select **Finish Sign-In**.
 Copy your local stdio configuration or enable authenticated Streamable HTTP
 on loopback. Closing the window keeps the app running in the menu bar.
-Later launches start quietly. Reopening the app brings its window forward,
-even if you launch another copy from a different folder.
+Later launches start quietly and [check your saved session](DESKTOP.md#session-checks-and-recovery)
+once in the background. Chromium exits after the check if no client needs it.
+If a tool detects an expired session, sign in again, reconnect your client
+and retry. If verification is unavailable, check your connection and choose
+**Retry**. Reopening the app brings its window forward, even if you launch
+another copy from a different folder.
 
 Multiple clients can use the same account concurrently. Each has a separate
 browser context. Mysterium closes idle contexts after one minute and quits

@@ -29,7 +29,7 @@ if you move the app after setup.
 1. Open **Mysterium** from Applications. Read the Keychain explanation and
    choose **Continue** to start the server. macOS may ask for your Mac
    password to protect the encryption key for your session. If you cancel,
-   you can retry from this window. If **Session saved** appears after an
+   you can retry from this window. If **Session verified** appears after an
    update, you can skip to step 4.
 2. Choose **Sign In…**. Mysterium prefers a signed Google Chrome installation
    in Applications or your home Applications folder. Choose **Open Chrome**,
@@ -58,12 +58,28 @@ The first copy owns the server until you choose **Quit Mysterium**.
 **Stop Server** leaves the menu and window available. Quit before switching
 between builds. Hover over the status row to check the running app’s path.
 
-**Session saved** means Mysterium found a local session. Choose **Settings →
-Verify Session** to check it with a read-only visit to D&D Beyond. A successful
-check shows **Session verified**. Both states offer **Sign Out…** in the
-window and menu bar. If verification fails, **Sign In…** returns so you can
-try again. Never give a password, cookie, session file or HTTP token to a
-chat assistant.
+## Session checks and recovery
+
+When the app finds a saved session at launch, it starts serving MCP clients
+immediately and checks the session in the background. This makes one
+read-only visit to D&D Beyond in headless Chromium. The check closes its
+own browser context immediately and quits Chromium if no client is using
+it. Changing HTTP settings or reopening the window won't repeat the check.
+Choose **Settings → Verify Session** to check again at any time.
+
+| Status | What to do |
+| --- | --- |
+| Checking session… | Wait for the result. |
+| Session verified | Use your AI client. Choose **Sign Out…** to remove the local login. |
+| Unable to verify | Check your connection and choose **Retry**. The saved session is intact. |
+| Session expired or Sign-in required | Choose **Sign In…**, finish signing in, then reconnect your AI client. |
+
+Mysterium doesn't poll D&D Beyond. If the session expires during use, the
+app updates its status when a tool detects the failure. The tool returns
+an MCP error with instructions to sign in again, reconnect and retry.
+Other clients stay connected until a successful sign-in or sign-out
+disconnects them. Never give a password, cookie, session file or HTTP token
+to a chat assistant.
 
 ## Connect an AI client
 
@@ -99,8 +115,8 @@ restarts or you sign in or out.
   connection or HTTP session gets its own MCP capabilities, PDF handles,
   Playwright context and current page. Calls using one context run in order.
   HTTP sessions expire after an hour of inactivity.
-- Tool discovery needs no browser. The first authenticated browser call
-  opens headless Chromium on demand. A context closes after 60 seconds
+- Tool discovery needs no browser. Authenticated browser calls start
+  headless Chromium on demand. A client's context closes after 60 seconds
   without browser work, even if its MCP connection stays open. The last
   context closing shuts down Chromium. To resume generic page reading after
   that, reopen the URL and start a new cursor. Sourcebook reads can resume

@@ -13,6 +13,10 @@ struct Dashboard: View {
             return "You’re signed in to D&D Beyond on this Mac."
         case .saved:
             return "Your session is saved on this Mac. Choose Verify Session in Settings to check it."
+        case .unavailable:
+            return "Your saved session is still here. Check your connection and try again."
+        case .expired:
+            return "Sign in again, then reconnect your AI client and retry your request."
         case .signOutFailed:
             return "Mysterium couldn’t remove the saved session. Try signing out again."
         case .missing, .failed:
@@ -61,7 +65,9 @@ struct Dashboard: View {
                         Text(sessionHint).foregroundStyle(.secondary)
                         if companion.running {
                             HStack(spacing: 12) {
-                                if companion.session.offersSignOut {
+                                if companion.session == .unavailable {
+                                    Button("Retry", action: companion.verify).buttonStyle(.borderedProminent)
+                                } else if companion.session.offersSignOut {
                                     Button("Sign Out…", action: companion.signOut)
                                 } else if companion.session.offersSignIn || companion.signing {
                                     Button(companion.signing ? "Finish Sign-In" : "Sign In…", action: companion.login)

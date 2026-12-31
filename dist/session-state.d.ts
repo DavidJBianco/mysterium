@@ -15,9 +15,13 @@ export interface StorageState {
 export declare class AuthenticationRequiredError extends Error {
     constructor(message?: string);
 }
+export declare class SessionCheckError extends Error {
+    constructor();
+}
 export declare function isDdbHostname(hostname: string): boolean;
 export declare function validateStorageState(input: string | Buffer): StorageState;
 export declare function isLoggedInOnCurrentPage(page: Page): Promise<boolean>;
 export declare function throwIfAuthenticationRedirect(page: Page): void;
+export declare function checkSessionPage(page: Page): Promise<boolean>;
 export declare function verifyContextAuthentication(context: BrowserContext): Promise<void>;
 //# sourceMappingURL=session-state.d.ts.map
