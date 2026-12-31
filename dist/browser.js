@@ -1,4 +1,3 @@
-import { chromium } from "playwright";
 import { existsSync, readFileSync, statSync } from "fs";
 import { homedir } from "os";
 import { dirname, isAbsolute, join } from "path";
@@ -38,6 +37,7 @@ function readSessionFingerprint() {
 export async function getBrowser() {
     if (browserInstance)
         return browserInstance;
+    const { chromium } = await import("playwright");
     browserInstance = await chromium.launch({
         headless: false,
         args: [

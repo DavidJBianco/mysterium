@@ -18,6 +18,10 @@ AUTH_LDFLAGS = -s -w -X main.version=$(PACKAGE_VERSION) -X main.defaultImage=$(I
 help:
 	@printf '%s\n' \
 		'make deps         Install the locked Node dependencies when needed' \
+		'make desktop      Build the Apple Silicon menu bar app' \
+		'make desktop-test Build and exercise the app without a session' \
+		'make desktop-dmg  Test and package the local macOS disk image' \
+		'make live-test-desktop  Run read-only tests through a running signed-in companion' \
 		'make build        Build dist, the Docker image, and the auth helper' \
 		'make image        Build the Docker image ($(IMAGE))' \
 		'make helper       Build $(AUTH_HELPER) for the current host' \
@@ -111,3 +115,24 @@ login: image helper
 
 run: image
 	docker run --rm --interactive --volume mysterium-session:/home/mcp/.config/mysterium:ro "$(IMAGE)"
+
+.PHONY: desktop desktop-test desktop-dmg
+desktop: build-server
+	test "$$(uname -s)-$$(uname -m)" = Darwin-arm64
+	mkdir -p bin
+	go -C cmd/mysterium-auth build -tags desktop -trimpath -ldflags "-s -w" -o "$(CURDIR)/bin/mysterium" .
+	swiftc -parse-as-library -target arm64-apple-macosx15.0 -O -module-cache-path "$(CURDIR)/bin/swift-cache" companion/macos/*.swift -o bin/MysteriumMenu
+	node scripts/package-desktop.mjs
+
+desktop-test: desktop
+	swiftc -parse-as-library -D MENU_CHECK -module-cache-path "$(CURDIR)/bin/swift-cache" companion/macos/Mysterium.swift test/desktop/MenuCheck.swift -o bin/menu-check
+	bin/menu-check "$(CURDIR)/bin/desktop/Mysterium.app/Contents"
+	node --test test/desktop/package.mjs
+
+desktop-dmg: desktop-test
+	hdiutil create -ov -fs HFS+ -volname Mysterium -srcfolder bin/desktop -format UDZO bin/Mysterium.dmg
+
+.PHONY: live-test-desktop
+live-test-desktop: deps
+	test -x bin/desktop/Mysterium.app/Contents/MacOS/mysterium
+	MYSTERIUM_LIVE_TRANSPORT=desktop npm run test:live

@@ -15,3 +15,7 @@ npm-debug.log*
 session.json
 .config/mysterium
 .mysterium
+
+# Local desktop app, compiled helpers and packaging caches.
+bin
+companion

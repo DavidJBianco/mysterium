@@ -1,4 +1,4 @@
-import { chromium, Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { existsSync, readFileSync, statSync } from "fs";
 import { homedir } from "os";
 import { dirname, isAbsolute, join } from "path";
@@ -45,6 +45,7 @@ function readSessionFingerprint(): string {
 
 export async function getBrowser(): Promise<Browser> {
   if (browserInstance) return browserInstance;
+  const { chromium } = await import("playwright");
   browserInstance = await chromium.launch({
     headless: false,
     args: [

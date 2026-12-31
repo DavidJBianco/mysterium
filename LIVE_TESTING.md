@@ -44,6 +44,17 @@ and an `org.mysterium.test-suite=live` label. Normal MCP shutdown removes it
 through Docker's `--rm`; the runner also force-removes that exact name after
 failures or incomplete child shutdown.
 
+## Desktop preview suite
+
+Only with authorization for the [read-only coverage below](#coverage-and-privacy),
+start the local build from `bin/desktop/Mysterium.app`, sign in through its
+menu and run `make live-test-desktop`. This opt-in diagnostic runs the same
+read-only checks using the packaged stdio relay. It requires the same PDF
+inspection prerequisite as the host suite. The companion restores the saved
+session. The test runner never opens Keychain or exports browser state.
+A stopped or signed-out companion should fail without starting login.
+This command stays separate from CI and the Docker release gate.
+
 ## Host diagnostic suite
 
 The secondary host suite requires an external Playwright storage-state file:

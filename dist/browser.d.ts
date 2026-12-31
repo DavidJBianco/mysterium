@@ -1,4 +1,4 @@
-import { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 export declare const SESSION_PATH: string;
 export declare const SESSION_DIR: string;
 export declare function getBrowser(): Promise<Browser>;

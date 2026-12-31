@@ -4,6 +4,14 @@ This repository builds a local Docker image from the checked-out source. The
 image does not clone the upstream repository, so changes made in this fork are
 included in the build.
 
+## Desktop alternative
+
+The [macOS companion preview](DESKTOP.md) runs the same tools directly on
+the host. It has its own encrypted session and asks you to sign in separately.
+The Docker helper, read-only session volume, stdio entry point and release
+checks remain unchanged. The companion's optional HTTP listener belongs to the
+desktop process. No container port needs to be published.
+
 ## Build the image
 
 From the repository root:

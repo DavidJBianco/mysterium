@@ -103,6 +103,12 @@ async function callText(client, diagnostics, name, args = {}) {
 }
 
 function liveTransport(sessionPath, outputDirectory) {
+  if (process.env.MYSTERIUM_LIVE_TRANSPORT === "desktop") {
+    return new StdioClientTransport({
+      command: join(repositoryRoot, "bin/desktop/Mysterium.app/Contents/MacOS/mysterium"),
+      stderr: "pipe",
+    });
+  }
   if (process.env.MYSTERIUM_LIVE_TRANSPORT === "mock") {
     const mockEnv = {};
     for (const name of ["MYSTERIUM_LIVE_MOCK_FAIL_TOOL", "MYSTERIUM_SESSION_PATH", "TMPDIR", "TMP", "TEMP"]) {
@@ -145,7 +151,7 @@ test(
   { timeout: 600_000 },
   async (t) => {
     let sessionPath = process.env.MYSTERIUM_SESSION_PATH;
-    if (process.env.MYSTERIUM_LIVE_TRANSPORT !== "docker") {
+    if (!["docker", "desktop"].includes(process.env.MYSTERIUM_LIVE_TRANSPORT)) {
       requireStructure(typeof sessionPath === "string" && isAbsolute(sessionPath), "an explicit absolute session path is required");
       try {
         const sessionStat = await stat(sessionPath);

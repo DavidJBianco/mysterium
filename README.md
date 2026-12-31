@@ -17,8 +17,7 @@ endorsed by, or sponsored by D&D Beyond, Wizards of the Coast, or Hasbro.
 ## What you can do with Mysterium
 
 Mysterium keeps the useful D&D Beyond access introduced by `ddb-mcp` and
-extends it into a Docker-based assistant for more complete play and campaign
-workflows:
+extends it with tools for play and campaign preparation.
 
 - **Work with characters.** List and filter your characters, retrieve complete
   character data, access a character that is shared with you through a
@@ -44,7 +43,21 @@ workflows:
   browser for D&D Beyond login. Mysterium never asks an AI model for your
   password.
 
-## Quickstart
+## macOS menu bar preview
+
+The [desktop proof of concept](DESKTOP.md) runs on Apple Silicon with macOS
+15 or later. It bundles Node, Playwright and Chromium. Open Mysterium, choose
+**Sign In to D&D Beyond** from the book icon, finish the browser login and
+select **Finish Sign-In**. Use the menu to copy your local stdio configuration
+or enable authenticated Streamable HTTP on loopback.
+
+Multiple clients can use the same account concurrently. Each has a separate
+browser context. Mysterium closes idle contexts after one minute and quits
+Chromium when the last one closes. The app saves an encrypted session under
+`~/.config/mysterium/desktop/` and keeps the key in macOS Keychain.
+Choose **Forget Session** to remove the desktop login.
+
+## Docker quickstart
 
 ### 1. Install Docker Desktop
 
@@ -316,7 +329,7 @@ and points to the locally built `mysterium:local` image. See
 [`DOCKER.md`](DOCKER.md) for local builds, Docker MCP Toolkit details, and
 container verification.
 
-## Session safety and removal
+## Docker session safety and removal
 
 The `mysterium-session` volume contains cookies and browser storage that grant
 access to the associated D&D Beyond account. Do not copy, inspect, log,
@@ -338,7 +351,7 @@ mysterium-auth volume remove
 Neither operation revokes the server-side D&D Beyond session. Use D&D Beyond
 account controls if you need to revoke it.
 
-## Troubleshooting
+## Docker troubleshooting
 
 - **The assistant cannot find Mysterium:** confirm Docker Desktop is running,
   check the MCP configuration, and restart the MCP client after changing it.
@@ -356,8 +369,8 @@ account controls if you need to revoke it.
 
 ## Development and verification
 
-End users only need Docker and the authentication helper. Contributors use the
-locked Node and Go toolchains through the Makefile:
+For the menu bar app, see [desktop builds and tests](DESKTOP.md#build-and-test).
+The Docker workflow uses the following Make targets.
 
 ```bash
 make build

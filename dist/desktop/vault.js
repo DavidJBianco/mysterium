@@ -1,0 +1,48 @@
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { MAX_SESSION_BYTES, validateStorageState } from "../session-state.js";
+export async function privateDirectory(directory) {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const info = await lstat(directory);
+    if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
+        throw new Error("The companion requires a private directory owned by the current user.");
+    }
+}
+// Only the native shell touches the OS credential store. Keep the variable-size
+// storage state outside it, sealed with a dedicated 256-bit installation key.
+export function sessionStore(directory, key) {
+    if (key.length !== 32)
+        throw new Error("Invalid companion key.");
+    const file = join(directory, "session.v1.enc");
+    return {
+        async load() {
+            const info = await lstat(file);
+            if (!info.isFile() || info.size > MAX_SESSION_BYTES + 28)
+                throw new Error("Invalid session.");
+            const data = await readFile(file);
+            const decipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+            decipher.setAuthTag(data.subarray(12, 28));
+            const bytes = Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]);
+            return validateStorageState(bytes);
+        },
+        async save(bytes) {
+            validateStorageState(bytes);
+            const nonce = randomBytes(12);
+            const cipher = createCipheriv("aes-256-gcm", key, nonce);
+            const encrypted = Buffer.concat([cipher.update(bytes), cipher.final()]);
+            const candidate = join(directory, randomUUID() + ".enc");
+            try {
+                await writeFile(candidate, Buffer.concat([nonce, cipher.getAuthTag(), encrypted]), { flag: "wx", mode: 0o600 });
+                await rename(candidate, file);
+            }
+            finally {
+                await rm(candidate, { force: true });
+            }
+        },
+        async forget() {
+            await rm(file, { force: true });
+        },
+    };
+}
+//# sourceMappingURL=vault.js.map
