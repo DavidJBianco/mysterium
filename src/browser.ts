@@ -1,11 +1,11 @@
-import { chromium, Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { existsSync, readFileSync, statSync } from "fs";
 import { homedir } from "os";
 import { dirname, isAbsolute, join } from "path";
 
 import {
   AuthenticationRequiredError,
-  isLoggedInOnCurrentPage,
+  checkSessionPage,
   validateStorageState,
   verifyContextAuthentication,
 } from "./session-state.js";
@@ -37,14 +37,14 @@ function readSessionFingerprint(): string {
     if (!stats.isFile()) throw new AuthenticationRequiredError();
     validateStorageState(readFileSync(SESSION_PATH));
     return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
-  } catch (error) {
-    if (error instanceof AuthenticationRequiredError) throw error;
+  } catch {
     throw new AuthenticationRequiredError();
   }
 }
 
 export async function getBrowser(): Promise<Browser> {
   if (browserInstance) return browserInstance;
+  const { chromium } = await import("playwright");
   browserInstance = await chromium.launch({
     headless: false,
     args: [
@@ -96,15 +96,7 @@ export async function getContext(browser: Browser): Promise<BrowserContext> {
   return contextInstance;
 }
 
-export async function isLoggedIn(page: Page): Promise<boolean> {
-  try {
-    await page.goto("https://www.dndbeyond.com", { waitUntil: "domcontentloaded", timeout: 15000 });
-    await page.waitForTimeout(2000);
-    return isLoggedInOnCurrentPage(page);
-  } catch {
-    return false;
-  }
-}
+export { checkSessionPage as isLoggedIn };
 
 export async function getPage(context: BrowserContext): Promise<Page> {
   const pages = context.pages();

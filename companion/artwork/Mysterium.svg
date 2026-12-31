@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Mysterium</title>
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0.25" y2="1">
+      <stop stop-color="#35205c"/>
+      <stop offset="1" stop-color="#140f31"/>
+    </linearGradient>
+    <linearGradient id="light" x1="0" y1="0" x2="1" y2="0.8">
+      <stop stop-color="#fff9df"/>
+      <stop offset="1" stop-color="#ffe2a0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#night)" d="M76 0H180C234 0 256 22 256 76V180C256 234 234 256 180 256H76C22 256 0 234 0 180V76C0 22 22 0 76 0Z"/>
+
+  <!-- The lower point of the die leads to the book's center fold. -->
+  <g stroke="#211443" stroke-linejoin="round" stroke-width="5">
+    <path fill="#8950ee" d="M128 20 181 51V111L128 142 75 111V51Z"/>
+    <path fill="#bb87ff" d="M75 51 128 20 181 51 161 62H95Z"/>
+    <path fill="#ebd5ff" d="M95 62 128 20 161 62Z"/>
+    <path fill="#a872ff" d="M75 111 95 62 128 123Z"/>
+    <path fill="#6532c6" d="M181 111 161 62 128 123Z"/>
+    <path fill="#bc92ff" d="M95 62H161L128 123Z"/>
+    <path fill="#673bd9" d="M75 111 128 123V142Z"/>
+    <path fill="#48269d" d="M181 111 128 123V142Z"/>
+  </g>
+  <path fill="#fffce7" d="M128 68Q130 81 141 84Q130 87 128 100Q126 87 115 84Q126 81 128 68Z"/>
+  <g fill="#ffbf40">
+    <path d="M47 71Q49 88 61 92Q49 96 47 113Q45 96 33 92Q45 88 47 71Z"/>
+    <path d="M209 71Q211 88 223 92Q211 96 209 113Q207 96 195 92Q207 88 209 71Z"/>
+  </g>
+
+  <!-- Gilt binding, layered leaves and a silk page marker. -->
+  <path fill="#f1a326" d="M24 144Q77 138 128 166Q179 138 232 144V209Q178 206 145 224Q128 237 111 224Q78 206 24 209Z"/>
+  <path fill="#211443" d="M29 136Q78 130 128 158Q178 130 227 136V202Q169 201 128 224Q87 201 29 202Z"/>
+  <path fill="#edb761" d="M35 141Q87 137 125 161V215Q85 194 35 196Z"/>
+  <path fill="#c68a49" d="M221 141Q169 137 131 161V215Q171 194 221 196Z"/>
+  <path fill="url(#light)" stroke="#211443" stroke-width="5" stroke-linejoin="round"
+    d="M43 128Q91 124 128 155V213Q92 185 43 185Z"/>
+  <path fill="#fff6d9" stroke="#211443" stroke-width="5" stroke-linejoin="round"
+    d="M213 128Q165 124 128 155V213Q164 185 213 185Z"/>
+  <path fill="#efe0b4" d="M131 157Q144 146 158 141Q141 155 141 198L131 205Z"/>
+  <path fill="#e48722" d="M68 184 88 189V226L78 216 68 222Z"/>
+  <path fill="#ffb82b" d="M68 184 87 188V222L77 213 68 219Z"/>
+</svg>

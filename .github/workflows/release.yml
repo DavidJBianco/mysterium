@@ -7,10 +7,7 @@ on:
 
 permissions:
   contents: write
-  packages: write
   pull-requests: read
-  attestations: write
-  id-token: write
 
 concurrency:
   group: release-main
@@ -18,8 +15,8 @@ concurrency:
 
 jobs:
   release:
-    name: Tag, Release & Publish GHCR Image
-    runs-on: ubuntu-latest
+    name: Verify and release the macOS installer
+    runs-on: macos-15
 
     steps:
       - uses: actions/checkout@v6
@@ -46,24 +43,12 @@ jobs:
       - name: Resolve and validate release version
         id: version
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          LOCK_VERSION=$(node -p "require('./package-lock.json').version")
-          PREVIOUS_VERSION=$(git show "${GITHUB_SHA}^1:package.json" | node -e \
-            "let input = ''; process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => console.log(JSON.parse(input).version));")
-
-          node -e \
-            "if (!/^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?$/.test(process.argv[1])) process.exit(1)" \
-            "$VERSION"
-
-          if [ "$VERSION" != "$LOCK_VERSION" ]; then
-            echo "package.json ($VERSION) and package-lock.json ($LOCK_VERSION) versions differ" >&2
-            exit 1
-          fi
-          if [ "$VERSION" = "$PREVIOUS_VERSION" ]; then
-            echo "Release PR did not change the version from $PREVIOUS_VERSION" >&2
-            exit 1
-          fi
-
+          VERSION=$(git show "${GITHUB_SHA}^1:package.json" | node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { releaseVersion } from "./scripts/release-version.mjs";
+            const read = path => JSON.parse(readFileSync(path, "utf8"));
+            console.log(releaseVersion(read("package.json"), read("package-lock.json"), read(0)).version);
+          ')
           TAG="v$VERSION"
           if git show-ref --tags --verify --quiet "refs/tags/${TAG}"; then
             TAG_COMMIT=$(git rev-list -n 1 "$TAG")
@@ -83,95 +68,32 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: cmd/mysterium-auth/go.mod
-          cache-dependency-path: cmd/mysterium-auth/go.sum
+          go-version-file: cmd/mysterium/go.mod
+          cache-dependency-path: cmd/mysterium/go.sum
 
       - name: Install locked dependencies
         run: make deps
 
       - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Verify release source
         run: |
           make test-core
           make audit
           git diff --exit-code -- dist/
-          test -z "$(gofmt -l cmd/mysterium-auth)"
 
-      - name: Generate version-pinned Docker MCP catalog
-        env:
-          TAG: ${{ steps.version.outputs.tag }}
+      - name: Install the DMG layout tool runner
         run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}"
-          make release-catalog RELEASE_IMAGE="$IMAGE"
+          python3 -m venv "$RUNNER_TEMP/installer-tools"
+          "$RUNNER_TEMP/installer-tools/bin/pip" install uv==0.8.11
+          echo "$RUNNER_TEMP/installer-tools/bin" >> "$GITHUB_PATH"
 
-      - name: Build host authentication helpers
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          TAG: ${{ steps.version.outputs.tag }}
+      - name: Build, install, replace and launch the macOS app offline
         run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}"
-          LDFLAGS="-s -w -X main.version=${VERSION} -X main.defaultImage=${IMAGE}"
-          cp LICENSE release/LICENSE
-          build_helper() {
-            (cd cmd/mysterium-auth && GOOS="$1" GOARCH="$2" CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "../../release/mysterium-auth$3" .)
-            if [ "$1" = windows ]; then
-              (cd release && zip "mysterium-auth_${1}_${2}.zip" "mysterium-auth$3" LICENSE)
-            else
-              tar -C release -czf "release/mysterium-auth_${1}_${2}.tar.gz" "mysterium-auth$3" LICENSE
-            fi
-            rm "release/mysterium-auth$3"
-          }
-          build_helper darwin amd64 ""
-          build_helper darwin arm64 ""
-          build_helper linux amd64 ""
-          build_helper linux arm64 ""
-          build_helper windows amd64 ".exe"
-          (cd release && sha256sum mysterium-auth_*.tar.gz mysterium-auth_*.zip > checksums.txt)
-
-      - name: Resolve lowercase GHCR image name
-        id: image
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Generate image metadata
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ steps.image.outputs.name }}
-          tags: |
-            type=raw,value=${{ steps.version.outputs.tag }}
-            type=raw,value=latest
-          labels: |
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-
-      - name: Build and publish multi-platform image
-        id: image-build
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: mode=max
-          sbom: true
+          make desktop-dmg
+          (cd bin && shasum -a 256 -c Mysterium.dmg.sha256)
+          git diff --exit-code -- dist/
 
       - name: Create annotated tag if needed
         env:
@@ -196,10 +118,20 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/* --clobber
+            if [[ "$TAG" == *-* ]]; then
+              gh release edit "$TAG" --prerelease --latest=false
+            fi
+            gh release upload "$TAG" bin/Mysterium.dmg bin/Mysterium.dmg.sha256 LICENSE --clobber
           else
-            gh release create "$TAG" release/* \
+            options=(--generate-notes)
+            if [[ -f "releases/$TAG.md" ]]; then
+              options=(--notes-file "releases/$TAG.md")
+            fi
+            if [[ "$TAG" == *-* ]]; then
+              options+=(--prerelease --latest=false)
+            fi
+            gh release create "$TAG" bin/Mysterium.dmg bin/Mysterium.dmg.sha256 LICENSE \
               --target "$GITHUB_SHA" \
               --title "$TAG" \
-              --generate-notes
+              "${options[@]}"
           fi

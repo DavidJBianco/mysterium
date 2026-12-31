@@ -18,7 +18,7 @@ Current priorities, in order:
 1. Preserve authentication and session reuse.
 2. Improve sourcebook discovery and reading: table of contents, headings,
    cursor-based chunks, and later section-level search/retrieval.
-3. Package and verify the server as a Docker MCP Toolkit-compatible image.
+3. Package, install and verify the native macOS companion. Keep Linux and Windows portability in mind for future desktop support.
 4. Add structured character creation and modification only when explicitly in
    scope and only with the write safeguards below.
 
@@ -46,13 +46,14 @@ release requires all of the following before merge:
 
 1. Update `package.json` and `package-lock.json` to the intended Semantic
    Version. Patch versions are compatible fixes, minor versions are compatible
-   features, and major versions contain breaking changes.
+   features, and major versions contain breaking changes. Increment the positive
+   integer `macOSBuild` in `package.json` for every release, including prereleases.
 2. Open a `dev` to `main` pull request and use its release checklist.
 3. Pass every required GitHub CI job. GitHub CI is strictly offline: it may use
-   mocks, synthetic fixtures, local browser pages, and Docker smoke tests, but
+   mocks, synthetic fixtures, local browser pages, and native installer checks, but
    it must never receive a D&D Beyond session or contact D&D Beyond.
 4. Run the complete live test suite locally, outside GitHub Actions, using the
-   helper-managed session volume and `make test-release` (or the targeted
+   signed-in desktop candidate and `make test-release` (or the targeted
    `make live-test`). Record the command, commit SHA, result, and any skipped
    tests in the release PR. If the live suite does not yet exist, cannot run,
    or does not pass, the release is blocked unless the user explicitly accepts
@@ -62,24 +63,27 @@ release requires all of the following before merge:
    the release workflow compares the release commit with its first parent.
 
 After the release PR merges, automation may tag that exact `main` commit as
-`vX.Y.Z`, create the GitHub Release, attach the version-pinned Docker MCP
-catalog and host authentication helper archives, and publish
-`ghcr.io/davidjbianco/mysterium:vX.Y.Z` plus `latest`. Release automation must
+`v<version>`, create the GitHub Release and attach the verified macOS disk image,
+its SHA-256 checksum and the license. Prereleases such as `v2.0.0-alpha.1` use
+the same gates and must be marked as prereleases without changing Latest.
+Provide release notes in `releases/v<version>.md` when migration instructions
+are needed. Otherwise the workflow generates notes. Release automation must
 not create a version-bump commit or otherwise modify `main`.
 
 ## Repository map
 
 - `src/index.ts`: MCP server setup, tool schemas, handlers, and stdio transport.
 - `src/browser.ts`: shared headed Chromium instance/context and session storage.
-- `src/auth.ts`: interactive D&D Beyond/Wizards login and session persistence.
+- `src/session-state.ts`: Playwright session validation and authentication checks.
+- `src/desktop/login.ts`, `src/desktop/vault.ts`: desktop login and encrypted storage.
 - `src/tools/library.ts`: owned sourcebook listing and reading.
 - `src/tools/character.ts`: character listing, read-only retrieval, and export.
 - `src/tools/campaign.ts`: campaign scraping.
 - `src/tools/search.ts`: rendered search/listing scraping.
 - `src/tools/navigate.ts`: generic D&D Beyond navigation and interaction.
 - `dist/`: committed TypeScript build output; update it when source changes.
-- `Dockerfile`, `mysterium.yaml`, `DOCKER.md`: container and Docker MCP Toolkit
-  integration.
+- `companion/macos/`, `src/desktop/`, `DESKTOP.md`: desktop shell, server and installation.
+- `cmd/mysterium/`: embedded desktop sign-in helper and stdio relay.
 
 ## Development commands
 
@@ -89,7 +93,7 @@ Use the locked dependency graph. Do not casually regenerate `package-lock.json`.
 make build
 make test
 make test-core
-make test-docker
+make desktop-dmg
 # Explicit local release gate only; see LIVE_TESTING.md:
 make test-release
 make live-test-host
@@ -100,16 +104,19 @@ The Makefile is the canonical build and test interface for local development
 and CI. Its targets may delegate to locked npm and Go commands; invoke those
 underlying commands directly only when diagnosing a failing target.
 
-The default `make test` suite is fully non-live. It builds the current server,
-viewers, helper, and candidate image, then runs host, browser, and Docker tests,
-including MCP protocol integration over both in-memory and subprocess stdio
-transports with an injected mock Playwright context. For every source change,
-run `make test`. Review
-changes under `dist/` after building and commit the generated files that
-correspond to the edited source.
+Run `make test` for every source change. The default suite runs offline.
+It builds the current server and viewers, then runs
+host, browser and MCP protocol tests, including synthetic Chromium calls
+through subprocess stdio. Review changes under `dist/` after building and
+commit the generated files that correspond to the edited source.
 
-Use `make test-core`, `make test-browser`, or `make test-docker` only for a
-targeted iteration loop; each builds the artifact it exercises.
+`make test-core` remains an alias for `make test`. Use `make test-browser` for
+targeted browser iteration. For macOS builds use `make desktop-test` or
+`make desktop-dmg`. Both include `make test-desktop-helper` for Go formatting,
+tests and vet. Keep interactive sign-in in the app. The independent stdio
+server (`make run`) can use an external `MYSTERIUM_SESSION_PATH` for development.
+The installer check must verify the DMG, clean install,
+replacement and launch after ejecting the image, using only disposable data.
 
 Do not claim authenticated or live-site behavior was verified unless it was
 actually exercised with a suitable local session. Build-only verification is
@@ -193,11 +200,11 @@ confidence that cannot be established with offline fixtures.
   release pull request.
 - Do not run a live test unless the task explicitly calls for it or the user
   approves it after being told what pages and account data it will access.
-- Treat invocation of `make live-test`, `make live-test-host`, or
+- Treat invocation of `make live-test`, `make live-test-desktop`, `make live-test-host`, or
   `make test-release` as explicit opt-in; do not require a redundant
   authorization environment flag.
-- Reuse the normal helper-managed Docker volume for Docker live tests and mount
-  it read-only. Host-only diagnostics may use an explicitly selected external
+- Use the running desktop candidate for live release tests. Verify its path
+  and quit any other copy before starting the candidate. Host-only diagnostics may use an explicitly selected external
   session path. Never copy session state into the repository or test artifacts.
   Detect a missing or expired session and fail with a clear instruction rather
   than initiating an unexpected login.
@@ -218,23 +225,21 @@ not depend on particular private content being present. Do not deliberately
 trigger unsafe live failure modes merely to duplicate deterministic offline
 coverage.
 
-The normal host and Docker live suites must remain strictly read-only. They
+The normal host and desktop live suites must remain strictly read-only. They
 must not create, modify, submit, purchase, delete, favorite, or otherwise
 change account state. Mutating live tests are permitted only when the user
 explicitly authorizes the particular operation being tested. When introduced,
 they must:
 
-- Live in separately selectable host and Docker suites, exposed through
+- Live in separately selectable host and desktop suites, exposed through
   targets such as `make live-test-write-host` and `make live-test-write`.
   They must never run through `make test`, `make live-test-host`,
-  `make live-test`, `make test-release`, ordinary CI, or the default
+  `make live-test`, `make live-test-desktop`, `make test-release`, ordinary CI, or the default
   release verification.
 - Require a separate explicit write-test environment opt-in in addition to
   invoking the command and satisfying the normal live-session opt-ins.
-- Use the same session-safety principles in both environments. Docker must
-  mount the helper-managed volume read-only, must not bake state into the
-  image, and must keep the write-test command distinct from the read-only live
-  runner.
+- Preserve session isolation in both environments. Keep write commands
+  distinct from the read-only runner.
 - Use disposable test data where possible and follow the validation, dry-run,
   before/after verification, partial-failure reporting, and cleanup safeguards
   defined for write operations.
@@ -298,10 +303,11 @@ The default host session is stored at:
 ~/.config/mysterium/session.json
 ```
 
-The container session is stored at:
+The desktop app stores encrypted session state separately, with its key in
+macOS Keychain, at
 
 ```text
-/home/mcp/.config/mysterium/session.json
+~/.config/mysterium/desktop/session.v1.enc
 ```
 
 These files contain cookies and browser storage that grant account access.
@@ -310,8 +316,8 @@ These files contain cookies and browser storage that grant account access.
   the repository, tests, fixtures, issue text, or build context.
 - Never commit credentials, cookies, authorization headers, screenshots that
   expose private account data, or downloaded character JSON.
-- Never bake authentication state into an image. Docker must use an external
-  volume for session persistence and run as the unprivileged `mcp` user.
+- Keep credentials, sessions and local preferences out of app bundles, disk
+  images, test artifacts and CI. Preserve the first-launch Keychain explanation.
 - Keep ignore rules for session files and local auth/config directories.
 - Do not ask users to provide Wizards credentials through MCP tool arguments.
   Authentication remains an interactive action in the visible browser.
@@ -341,7 +347,7 @@ not be added incidentally. When a write feature is explicitly requested:
   intentional interface change is documented.
 - Do not rewrite or discard unrelated working-tree changes. Inspect `git status`
   before and after work.
-- Update `README.md` and `DOCKER.md` when user-facing tool schemas, workflows,
-  session paths, or container behavior change.
+- Update `README.md` and `DESKTOP.md` when user-facing tool schemas, workflows,
+  session paths, or desktop behavior change.
 - Clearly distinguish observed behavior from assumptions about undocumented D&D
   Beyond pages or services. When live verification is unavailable, say so.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -28,19 +28,6 @@ const validState = {
   }],
 };
 
-function admin(sessionPath, args, input = "") {
-  return spawnSync(process.execPath, ["dist/session-admin.js", ...args], {
-    cwd: new URL("..", import.meta.url),
-    env: {
-      ...process.env,
-      MYSTERIUM_SESSION_PATH: sessionPath,
-      MYSTERIUM_AUTH_HELPER_VERSION: "test-helper",
-    },
-    input,
-    encoding: "utf8",
-  });
-}
-
 test("storage-state validation accepts only D&D Beyond state", () => {
   assert.deepEqual(validateStorageState(JSON.stringify(validState)), validState);
   const externalCookie = structuredClone(validState);
@@ -52,54 +39,14 @@ test("storage-state validation accepts only D&D Beyond state", () => {
   assert.throws(() => validateStorageState("{}"), /cookies and origins arrays/);
   const expired = structuredClone(validState);
   expired.cookies[0].expires = 1;
-  assert.throws(() => validateStorageState(JSON.stringify(expired)), /only expired cookies/);
+  assert.throws(() => validateStorageState(JSON.stringify(expired)), {
+    name: "AuthenticationRequiredError", message: /only expired cookies/,
+  });
 });
 
-test("authentication errors give the host-helper instruction", () => {
-  assert.match(AUTH_REQUIRED_MESSAGE, /mysterium-auth login/);
+test("standalone authentication errors explain external session configuration", () => {
+  assert.match(AUTH_REQUIRED_MESSAGE, /MYSTERIUM_SESSION_PATH/);
   assert.equal(new AuthenticationRequiredError().message, AUTH_REQUIRED_MESSAGE);
-});
-
-test("session admin imports atomically, validates, preserves prior state, and resets", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "mysterium-session-admin-test-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const sessionPath = join(directory, "session.json");
-
-  let result = admin(sessionPath, ["status"]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).status, "empty");
-
-  const encoded = JSON.stringify(validState);
-  result = admin(sessionPath, ["import"], encoded);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).status, "imported");
-  assert.equal(await readFile(sessionPath, "utf8"), encoded);
-  assert.equal(JSON.parse(await readFile(join(directory, "session-meta.json"), "utf8")).helperVersion, "test-helper");
-  assert.equal((await stat(sessionPath)).mode & 0o777, 0o600);
-  assert.equal((await stat(join(directory, "session-meta.json"))).mode & 0o777, 0o600);
-
-  result = admin(sessionPath, ["validate"]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).status, "valid");
-
-  result = admin(sessionPath, ["import"], JSON.stringify({ ...validState, cookies: [] }));
-  assert.notEqual(result.status, 0);
-  assert.equal(await readFile(sessionPath, "utf8"), encoded);
-  assert.doesNotMatch(result.stderr, /private-value/);
-
-  result = admin(sessionPath, ["reset"]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).status, "reset");
-  assert.equal(JSON.parse(admin(sessionPath, ["status"]).stdout).status, "empty");
-});
-
-test("session admin refuses to classify an unlabeled nonempty directory as empty", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "mysterium-session-status-test-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  await writeFile(join(directory, "unrelated-data"), "keep me");
-  const result = admin(join(directory, "session.json"), ["status"]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).status, "nonempty-invalid");
 });
 
 test("missing session state is rejected before requesting a browser context", () => {
@@ -122,7 +69,7 @@ test("missing session state is rejected before requesting a browser context", ()
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.equal(output.requested, false);
-  assert.match(output.message, /mysterium-auth login/);
+  assert.match(output.message, /MYSTERIUM_SESSION_PATH/);
 });
 
 test("browser context is reused until an atomic session replacement is detected", async (t) => {
@@ -200,5 +147,5 @@ test("missing session state closes the previously authenticated browser context"
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.deepEqual({ creations: output.creations, closes: output.closes }, { creations: 1, closes: 1 });
-  assert.match(output.message, /mysterium-auth login/);
+  assert.match(output.message, /MYSTERIUM_SESSION_PATH/);
 });

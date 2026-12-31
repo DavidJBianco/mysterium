@@ -12,35 +12,27 @@ import { gzipSync } from "node:zlib";
 import type { BrowserContext } from "playwright";
 import { z } from "zod";
 
+import { perform, type Arguments, type BrowserExecutor, type Operation, type Result } from "./browser-operations.js";
 import { closeBrowser, getAuthenticatedContext } from "./browser.js";
 import {
-  getCharacter,
-  getCharacterPortrait,
-  listCharacters,
   type CharacterPortraitDependencies,
   validateCharacterListRequest,
 } from "./tools/character.js";
 import {
-  acquireCharacterPdf,
   CharacterPdfStore,
   PDF_CHUNK_BYTES,
   type CharacterPdfDependencies,
 } from "./tools/character-pdf.js";
-import { getCampaign, listMyCampaigns, validateCampaignListRequest } from "./tools/campaign.js";
+import { validateCampaignListRequest } from "./tools/campaign.js";
 import {
-  capturePageScreenshot,
   MAX_SCREENSHOT_SELECTOR_CHARS,
-  readPage,
   SERVER_PAGE_MAX_CHARS,
   validatePageContentRequest,
   validatePageScreenshotRequest,
 } from "./tools/navigate.js";
-import { search, validateSearchContinuation } from "./tools/search.js";
-import { listLibrary, readBook, SERVER_MAX_CHARS, validateReadBookRequest } from "./tools/library.js";
+import { validateSearchContinuation } from "./tools/search.js";
+import { SERVER_MAX_CHARS, validateReadBookRequest } from "./tools/library.js";
 import {
-  extractStatBlock,
-  getStatBlock,
-  resolveStatBlock,
   validateStatBlockRequest,
   type StatBlockRequest,
 } from "./tools/stat-block.js";
@@ -69,6 +61,10 @@ async function getSharedContext() {
 
 export type BrowserContextProvider = () => Promise<BrowserContext>;
 
+export interface BrowserScope {
+  run<T>(operation: (context: BrowserContext) => Promise<T>): Promise<T>;
+}
+
 export interface ServerOptions {
   characterPdfDependencies?: CharacterPdfDependencies;
   characterPortraitDependencies?: CharacterPortraitDependencies;
@@ -90,14 +86,22 @@ function statBlockRequest(query?: string, creatureId?: string, legacy?: "include
 }
 
 export function createServer(
-  getContextForTool: BrowserContextProvider = getSharedContext,
+  provider: BrowserContextProvider | BrowserScope | BrowserExecutor = getSharedContext,
   options: ServerOptions = {}
 ) {
+  const withBrowser = <K extends Operation>(name: K, ...args: Arguments<K>): Result<K> => {
+    if (typeof provider !== "function" && "execute" in provider) return provider.execute(name, args);
+    const run = (context: BrowserContext) => perform(context, name, args);
+    return typeof provider === "function" ? provider().then(run) : provider.run(run);
+  };
+  const authentication = typeof provider === "function"
+    ? "The standalone development server reads an existing Playwright session. Configure MYSTERIUM_SESSION_PATH outside the client conversation. Never ask for session contents."
+    : "Sign in using the Mysterium menu bar app. Each client has its own page. After browser idle shutdown, reopen a page by URL before continuing.";
   const server = new McpServer({
     name: "mysterium",
     version: PACKAGE_VERSION,
   }, {
-    instructions: "Authentication is managed on the Docker host with mysterium-auth login; authenticated tool errors explain when the user must run it. Use mysterium_search for corpus results and sourcebook discovery. Global search results include bounded snippets, rendered Legacy status, source attribution, and direct sourcebook locations when D&D Beyond exposes them; use book_slug to restrict global results to one accessible book, legacy to select current or Legacy content, and nextCursor to continue bounded results. A unique final slug segment resolves to its canonical accessible book slug. Library, character-summary, and campaign-summary discovery use short-lived in-memory metadata caches; pass refresh: true when current account changes must be fetched. Use mysterium_get_stat_block for model-facing JSON and Markdown for a cataloged monster or NPC; use mysterium_view_stat_block only when an MCP App presentation is useful. Legacy filtering follows D&D Beyond's rendered badge and is separate from edition labels. Use mysterium_list_campaigns to filter normalized campaign summaries before mysterium_get_campaign; private notes default to requested but remain permission-gated, while sensitive invite and administration links require explicit opt-ins. A sourcebook result is safe to pass to mysterium_read_book only when access is 'accessible' and bookSlug is non-null; unavailable results may link to the store. Use mysterium_list_library to list accessible sourcebooks. Use mysterium_read_book in outline mode to retrieve a book's table of contents or a chapter's heading index, then use content mode for bounded chapter or section text. Continue sourcebook content using nextCursor until done is true. Use mysterium_read_page with url to navigate and read generic bounded page text, then continue its nextCursor with the same tool while the shared page remains unchanged. Use mysterium_capture_page only for an explicit visual inspection request because authenticated screenshots may contain private or copyrighted content. Sourcebook responses include image metadata, not image bytes.",
+    instructions: authentication + " Use mysterium_search for corpus results and sourcebook discovery. Global search results include bounded snippets, rendered Legacy status, source attribution, and direct sourcebook locations when D&D Beyond exposes them; use book_slug to restrict global results to one accessible book, legacy to select current or Legacy content, and nextCursor to continue bounded results. A unique final slug segment resolves to its canonical accessible book slug. Library, character-summary, and campaign-summary discovery use short-lived in-memory metadata caches; pass refresh: true when current account changes must be fetched. Use mysterium_get_stat_block for model-facing JSON and Markdown for a cataloged monster or NPC; use mysterium_view_stat_block only when an MCP App presentation is useful. Legacy filtering follows D&D Beyond's rendered badge and is separate from edition labels. Use mysterium_list_campaigns to filter normalized campaign summaries before mysterium_get_campaign; private notes default to requested but remain permission-gated, while sensitive invite and administration links require explicit opt-ins. A sourcebook result is safe to pass to mysterium_read_book only when access is 'accessible' and bookSlug is non-null; unavailable results may link to the store. Use mysterium_list_library to list accessible sourcebooks. Use mysterium_read_book in outline mode to retrieve a book's table of contents or a chapter's heading index, then use content mode for bounded chapter or section text. Continue sourcebook content using nextCursor until done is true. Use mysterium_read_page with url to navigate and read generic bounded page text, then continue its nextCursor with the same tool while the shared page remains unchanged. Use mysterium_capture_page only for an explicit visual inspection request because authenticated screenshots may contain private or copyrighted content. Sourcebook responses include image metadata, not image bytes.",
   });
   const characterPdfStore = new CharacterPdfStore(options.characterPdfDependencies);
 
@@ -141,8 +145,7 @@ server.registerTool(
         refresh,
       };
       validateCharacterListRequest(request);
-      const context = await getContextForTool();
-      return jsonToolResult(await listCharacters(context, request));
+      return jsonToolResult(await withBrowser("listCharacters", request));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to list characters: ${msg}` }], isError: true };
@@ -168,8 +171,7 @@ server.registerTool(
   },
   async ({ character_id }) => {
     try {
-      const context = await getContextForTool();
-      return jsonToolResult(await getCharacter(context, character_id));
+      return jsonToolResult(await withBrowser("getCharacter", character_id));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to get character: ${msg}` }], isError: true };
@@ -195,8 +197,7 @@ server.registerTool(
   },
   async ({ character_id }) => {
     try {
-      const context = await getContextForTool();
-      const portrait = await getCharacterPortrait(context, character_id, options.characterPortraitDependencies);
+      const portrait = await withBrowser("getCharacterPortrait", character_id, options.characterPortraitDependencies);
       const text = JSON.stringify(portrait.metadata, null, 2);
       if (portrait.bytes === null || portrait.metadata.mimeType === null) {
         return { content: [{ type: "text" as const, text }], structuredContent: portrait.metadata };
@@ -251,8 +252,7 @@ registerAppTool(
       };
     }
     try {
-      const context = await getContextForTool();
-      const pdf = await acquireCharacterPdf(context, character_id, options.characterPdfDependencies);
+      const pdf = await withBrowser("acquireCharacterPdf", character_id, options.characterPdfDependencies);
       const metadata = characterPdfStore.put(pdf);
       const compressedPdf = gzipSync(pdf.bytes, { level: 9 });
       return {
@@ -356,8 +356,7 @@ server.registerTool(
     try {
       const request = statBlockRequest(query, creature_id, legacy);
       validateStatBlockRequest(request);
-      const context = await getContextForTool();
-      const result = await getStatBlock(context, request);
+      const result = await withBrowser("getStatBlock", request);
       return jsonToolResult(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Stat block lookup failed.";
@@ -398,11 +397,7 @@ registerAppTool(
       };
     }
     try {
-      const context = await getContextForTool();
-      const resolution = await resolveStatBlock(context, request);
-      const statBlock = resolution.kind === "resolved"
-        ? await extractStatBlock(context, resolution.candidate.id, resolution.candidate.url)
-        : undefined;
+      const { resolution, statBlock } = await withBrowser("viewStatBlock", request);
       const summary = resolution.kind === "resolved"
         ? `Ready to display ${resolution.candidate.name}.`
         : resolution.kind === "candidates"
@@ -445,8 +440,7 @@ registerAppTool(
   },
   async ({ creature_id, creature_url }) => {
     try {
-      const context = await getContextForTool();
-      const result = await extractStatBlock(context, creature_id, creature_url);
+      const result = await withBrowser("extractStatBlock", creature_id, creature_url);
       return {
         content: [{ type: "text", text: `Loaded ${result.creature.name} for the stat-block viewer.` }],
         structuredContent: result,
@@ -494,8 +488,7 @@ server.registerTool(
   },
   async ({ campaign_id, include_private_notes, include_invite_link, include_administration_links }) => {
     try {
-      const context = await getContextForTool();
-      return jsonToolResult(await getCampaign(context, campaign_id, {
+      return jsonToolResult(await withBrowser("getCampaign", campaign_id, {
         includePrivateNotes: include_private_notes,
         includeInviteLink: include_invite_link,
         includeAdministrationLinks: include_administration_links,
@@ -549,8 +542,7 @@ server.registerTool(
         refresh,
       };
       validateCampaignListRequest(request);
-      const context = await getContextForTool();
-      return jsonToolResult(await listMyCampaigns(context, request));
+      return jsonToolResult(await withBrowser("listMyCampaigns", request));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to list campaigns: ${msg}` }], isError: true };
@@ -582,8 +574,7 @@ server.registerTool(
     try {
       const request = { url, cursor, maxChars: max_chars };
       validatePageContentRequest(request);
-      const context = await getContextForTool();
-      return jsonToolResult(await readPage(context, request));
+      return jsonToolResult(await withBrowser("readPage", request));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { content: [{ type: "text", text: `Failed to read page: ${msg}` }], isError: true };
@@ -612,8 +603,7 @@ server.registerTool(
     try {
       const request = { scope, selector };
       validatePageScreenshotRequest(request);
-      const context = await getContextForTool();
-      const screenshot = await capturePageScreenshot(context, request);
+      const screenshot = await withBrowser("capturePageScreenshot", request);
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(screenshot.metadata, null, 2) },
@@ -662,8 +652,7 @@ server.registerTool(
     try {
       const options = { bookSlug: book_slug, legacy, limit, cursor, refresh };
       validateSearchContinuation(query, category ?? "all", source_scope, options);
-      const context = await getContextForTool();
-      const results = await search(context, query, category ?? "all", source_scope, options);
+      const results = await withBrowser("search", query, category ?? "all", source_scope, options);
       return jsonToolResult(results);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -684,8 +673,7 @@ server.registerTool(
   },
   async ({ refresh }) => {
     try {
-      const context = await getContextForTool();
-      const books = await listLibrary(context, { refresh });
+      const books = await withBrowser("listLibrary", { refresh });
       return jsonToolResult(books);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -744,8 +732,7 @@ server.registerTool(
         maxChars: max_chars,
       };
       validateReadBookRequest(request);
-      const context = await getContextForTool();
-      const content = await readBook(context, request);
+      const content = await withBrowser("readBook", request);
       return jsonToolResult(content);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

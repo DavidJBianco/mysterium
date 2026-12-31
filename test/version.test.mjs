@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { releaseVersion } from "../scripts/release-version.mjs";
 import { PACKAGE_VERSION } from "../dist/version.js";
 
 test("the MCP server version comes from package.json", async () => {
@@ -13,12 +14,29 @@ test("the MCP server version comes from package.json", async () => {
   );
 
   assert.equal(PACKAGE_VERSION, packageJson.version);
+  assert.equal(releaseVersion(packageJson, packageLock).version, PACKAGE_VERSION);
   assert.equal(packageJson.license, "MIT");
   assert.equal(packageLock.packages[""].license, "MIT");
   assert.match(
     PACKAGE_VERSION,
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/
   );
+});
+
+test("release metadata keeps prerelease labels out of Apple version fields", () => {
+  const check = (version, build = 2, previous, lockVersion = version) => releaseVersion(
+    { version, macOSBuild: build }, { version, packages: { "": { version: lockVersion } } }, previous
+  );
+  for (const version of ["2.0.0-alpha.1", "2.0.0-beta.10", "2.0.0-rc.1", "2.0.0"]) {
+    assert.deepEqual(check(version, 2, { version: "1.2.0" }), { version, shortVersion: "2.0.0", build: 2 });
+  }
+  for (const invalid of ["2.0", "2.0.0-", "2.0.0-alpha..1", "2.0.0-alpha.01", "2.0.0-<tag>"]) {
+    assert.throws(() => check(invalid), /Invalid release/);
+  }
+  assert.throws(() => check("2.0.0", 0), /positive integer/);
+  assert.throws(() => check("2.0.0", 2, { version: "2.0.0-alpha.1", macOSBuild: 2 }), /increment/);
+  assert.throws(() => check("2.0.0", 3, { version: "2.0.0", macOSBuild: 2 }), /Change the version/);
+  assert.throws(() => check("2.0.0", 3, undefined, "1.2.0"), /versions differ/);
 });
 
 test("the repository includes the canonical MIT license terms", async () => {

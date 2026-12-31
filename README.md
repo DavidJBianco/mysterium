@@ -17,8 +17,7 @@ endorsed by, or sponsored by D&D Beyond, Wizards of the Coast, or Hasbro.
 ## What you can do with Mysterium
 
 Mysterium keeps the useful D&D Beyond access introduced by `ddb-mcp` and
-extends it into a Docker-based assistant for more complete play and campaign
-workflows:
+extends it with tools for play and campaign preparation.
 
 - **Work with characters.** List and filter your characters, retrieve complete
   character data, access a character that is shared with you through a
@@ -37,144 +36,59 @@ workflows:
   with copy and PNG export controls.
 - **Read or inspect other pages.** Extract bounded text from a D&D Beyond page
   or capture the visible page when a visual check is genuinely useful.
-- **Run with Docker.** Docker provides everything Mysterium needs, so you do
-  not need to install any additional programming languages or software
-  packages.
-- **Sign in through a normal browser.** The included helper opens a visible
+- **Run locally.** The macOS app bundles the server, its runtime and Chromium.
+- **Sign in through a normal browser.** The app’s embedded helper opens a visible
   browser for D&D Beyond login. Mysterium never asks an AI model for your
   password.
 
-## Quickstart
+## Install on macOS
 
-### 1. Install Docker Desktop
+The [first desktop alpha](releases/v2.0.0-alpha.1.md) is for testing on
+Apple Silicon Macs with macOS 15 or later. For the stable Docker release,
+see [v1.2.0](https://github.com/DavidJBianco/mysterium/releases/tag/v1.2.0).
 
-[Install Docker Desktop](https://www.docker.com/products/docker-desktop/) if it
-is not already available on your computer, then start it.
+From a [release](https://github.com/DavidJBianco/mysterium/releases) that offers
+`Mysterium.dmg`, download the disk image and its `.sha256` file. In that
+directory run `shasum -a 256 -c Mysterium.dmg.sha256`. Open the image, drag
+Mysterium to Applications and follow the [first-launch guide](DESKTOP.md).
+The app currently has an ad hoc signature and is not notarized. Gatekeeper
+may block downloaded copies. For a source build see [build and test](DESKTOP.md#build-and-test).
 
-Advanced users can use Docker Engine and the Docker CLI instead. The rest of
-this guide assumes Docker Desktop.
+The app runs in the menu bar. It bundles Node, Playwright and Chromium. On first launch,
+choose **Continue** after reviewing the Keychain explanation. If sign-in is
+required, choose **Sign In…**, complete the login in a temporary Chrome or
+bundled browser profile and select **Finish Sign-In**.
+Copy your local stdio configuration or enable authenticated Streamable HTTP
+on loopback. Closing the window keeps the app running in the menu bar.
+Later launches start quietly and [check your saved session](DESKTOP.md#session-checks-and-recovery)
+once in the background. Chromium exits after the check if no client needs it.
+If a tool detects an expired session, sign in again, reconnect your client
+and retry. If verification is unavailable, check your connection and choose
+**Retry**. Reopening the app brings its window forward, even if you launch
+another copy from a different folder.
 
-### 2. Download Mysterium
+Multiple clients can use the same account concurrently. Each has a separate
+browser context. **Settings → Browser Idle Timeout** defaults to 10 minutes.
+When the last context closes, Chromium and the Playwright worker exit.
+The next browser request starts them again over the same MCP connection.
+The app saves an encrypted session under
+`~/.config/mysterium/desktop/` and keeps the key in macOS Keychain.
+With a saved or verified session, choose **Sign Out…** and confirm to remove
+the desktop login and disconnect Mysterium clients. Your browser stays signed in.
 
-Open the [Mysterium releases page](https://github.com/DavidJBianco/mysterium/releases)
-and choose a release. Download the authentication helper for your computer:
+## Connect your AI client
 
-- **Mac with Apple silicon (M1 or newer):**
-  `mysterium-auth_darwin_arm64.tar.gz`
-- **Mac with an Intel processor:** `mysterium-auth_darwin_amd64.tar.gz`
-- **Windows on a 64-bit Intel or AMD processor:**
-  `mysterium-auth_windows_amd64.zip`
-- **Linux on a 64-bit Intel or AMD processor:**
-  `mysterium-auth_linux_amd64.tar.gz`
-- **Linux on a 64-bit ARM processor:** `mysterium-auth_linux_arm64.tar.gz`
+Use the menu or window to copy the client configuration. Merge the Mysterium
+entry into your client settings, preserve the other servers and restart the
+client. Keep Mysterium running. The default stdio command is
+`/Applications/Mysterium.app/Contents/MacOS/mysterium`. See
+[connection options](DESKTOP.md#connect-an-ai-client) for local HTTP.
 
-Download `checksums.txt` from the same release if you want to verify the
-archive, then extract the helper and place the executable somewhere on your
-`PATH`.
+If upgrading from a Docker release, replace the old client entry and sign in
+through the app. The app leaves previous volumes untouched. Never copy
+session files between installations.
 
-You do not need to run `docker pull` yourself. The authentication helper
-automatically downloads its matching Mysterium image the first time it is
-needed. Docker also downloads a missing image automatically when your MCP
-client starts Mysterium, so the first launch may take a little longer.
-
-The helper and container should always use the same version. Released helpers
-default to their matching immutable image, and `mysterium-auth version` shows
-the installed helper version.
-
-Mysterium authentication supports Chrome, Edge, Brave, Vivaldi, and Chromium.
-Safari and Firefox are not currently supported for login.
-
-### 3. Sign in to D&D Beyond
-
-```bash
-mysterium-auth login
-```
-
-The helper opens a visible browser. Complete the normal D&D Beyond sign-in
-there, then let the helper validate and save the session in the
-`mysterium-session` Docker volume.
-
-If you need to check the saved session later, use:
-
-```bash
-mysterium-auth info
-mysterium-auth validate
-mysterium-auth validate --live
-```
-
-`validate` checks the local setup. `validate --live` makes one bounded,
-read-only D&D Beyond request. If the session expires, run
-`mysterium-auth login` again.
-
-### 4. Connect your MCP client
-
-#### ChatGPT desktop and Codex
-
-The ChatGPT desktop app and local Codex clients share MCP configuration. In the
-desktop app, open **Settings** → **MCP servers**, select **Add server**, choose
-**STDIO**, and enter this command, replacing `X.Y.Z` with the release version:
-
-```bash
-docker run --rm --interactive --volume mysterium-session:/home/mcp/.config/mysterium:ro ghcr.io/davidjbianco/mysterium:vX.Y.Z
-```
-
-You can make the same configuration directly in `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.mysterium]
-command = "docker"
-args = [
-  "run",
-  "--rm",
-  "--interactive",
-  "--volume",
-  "mysterium-session:/home/mcp/.config/mysterium:ro",
-  "ghcr.io/davidjbianco/mysterium:vX.Y.Z",
-]
-```
-
-Save the server and restart the app. Enter `/mcp` in the composer to confirm
-that Mysterium is connected. See the official
-[OpenAI MCP configuration guide](https://developers.openai.com/codex/mcp/)
-for more about shared desktop and Codex configuration. This local Docker setup
-does not apply to ChatGPT on the web.
-
-#### Claude Desktop
-
-For Claude Desktop, add Mysterium as a direct stdio server in your MCP
-configuration:
-
-```json
-{
-  "mcpServers": {
-    "mysterium": {
-      "command": "docker",
-      "args": [
-        "run",
-        "--rm",
-        "--interactive",
-        "--volume",
-        "mysterium-session:/home/mcp/.config/mysterium:ro",
-        "ghcr.io/davidjbianco/mysterium:vX.Y.Z"
-      ]
-    }
-  }
-}
-```
-
-Replace `X.Y.Z` with the same version used above, save the configuration, and
-restart Claude Desktop. Other MCP clients that can launch a stdio server can
-use the equivalent command:
-
-```bash
-docker run --rm --interactive \
-  --volume mysterium-session:/home/mcp/.config/mysterium:ro \
-  ghcr.io/davidjbianco/mysterium:vX.Y.Z
-```
-
-The server needs outbound HTTPS access to D&D Beyond.
-
-### 5. Try it
+## Try it
 
 You can ask your assistant questions such as:
 
@@ -210,7 +124,7 @@ Character PDF export follows D&D Beyond's rendered **Manage** → **Export to
 PDF** workflow. It currently applies to owned characters and requires an MCP
 client with MCP Apps support. The read-only viewer includes page, zoom, search,
 fullscreen, and download controls. PDF data is limited to 25 MiB, held in a
-bounded in-memory cache, and not written to the normal container filesystem.
+bounded in-memory cache, and never saved to disk by the server.
 
 ### Campaigns
 
@@ -292,83 +206,27 @@ results are returned identically as structured content and as a JSON text
 block; failures are returned as MCP tool errors. Image-producing tools add an
 independent MCP image content block when an image is available.
 
-## Docker MCP Toolkit and other clients
-
-Direct stdio is recommended for clients that support MCP Apps, including
-Claude Desktop PDF and stat-block viewing. In manual verification, Docker MCP
-Toolkit did not forward the MCP Apps capability, so app-only calls were safely
-rejected before contacting D&D Beyond. Toolkit remains usable for non-App
-tools, including structured stat-block retrieval.
-
-Docker MCP Toolkit users can download `mysterium.yaml` from the same GitHub
-release as the helper. The released catalog is pinned to that release's image:
-
-```bash
-mkdir -p "$HOME/.docker/mcp/catalogs"
-cp /path/to/downloaded/mysterium.yaml "$HOME/.docker/mcp/catalogs/mysterium.yaml"
-
-docker mcp profile create --name mysterium
-docker mcp profile server add mysterium --server file://mysterium.yaml
-```
-
-The checked-in [`mysterium.yaml`](mysterium.yaml) is intended for source builds
-and points to the locally built `mysterium:local` image. See
-[`DOCKER.md`](DOCKER.md) for local builds, Docker MCP Toolkit details, and
-container verification.
-
-## Session safety and removal
-
-The `mysterium-session` volume contains cookies and browser storage that grant
-access to the associated D&D Beyond account. Do not copy, inspect, log,
-publish, or bake it into an image. Mysterium does not accept D&D Beyond
-credentials through MCP tool arguments.
-
-To remove saved session files while preserving the helper-managed volume:
-
-```bash
-mysterium-auth reset
-```
-
-To remove the entire volume:
-
-```bash
-mysterium-auth volume remove
-```
-
-Neither operation revokes the server-side D&D Beyond session. Use D&D Beyond
-account controls if you need to revoke it.
-
-## Troubleshooting
-
-- **The assistant cannot find Mysterium:** confirm Docker Desktop is running,
-  check the MCP configuration, and restart the MCP client after changing it.
-- **Authentication is missing or expired:** run
-  `mysterium-auth validate --live`, then run `mysterium-auth login` again if
-  validation fails.
-- **The helper and server disagree:** confirm that the helper archive and image
-  tag came from the same Mysterium release.
-- **A previously working feature fails after a site update:** check the
-  [Mysterium issues](https://github.com/DavidJBianco/mysterium/issues) and
-  releases. D&D Beyond markup and unsupported services can change without
-  notice.
-- **A PDF or stat-block viewer will not open:** connect through direct stdio
-  and confirm that the MCP client supports MCP Apps.
-
 ## Development and verification
 
-End users only need Docker and the authentication helper. Contributors use the
-locked Node and Go toolchains through the Makefile:
+Use Node.js 22.12 or newer and Make. Run `make deps` and
+`npx playwright install chromium` before running `make test`. The suite
+runs offline and never reads a saved D&D Beyond session. On Apple Silicon,
+`make desktop-dmg` also requires Go and the Xcode command line tools to
+build and verify the [macOS installer](DESKTOP.md#build-and-test).
 
-```bash
-make build
-make test
-# Explicit authenticated release verification only:
-make test-release
-```
+For standalone development, `make run` builds the server and viewers and
+starts MCP over stdio. You can also run `make build` once and launch
+`node dist/index.js` directly. Neither command requires Go or a running app.
 
-`make test` is fully offline and does not read a saved D&D Beyond session.
-Authenticated tests are separate, read-only, and opt-in; see
-[`LIVE_TESTING.md`](LIVE_TESTING.md).
+Interactive sign-in is part of the menu bar app. The standalone server
+can start signed out. For authenticated development, set
+`MYSTERIUM_SESSION_PATH` to the absolute path of an existing Playwright
+storage-state file before starting the server. It defaults to
+`~/.config/mysterium/session.json` and cannot read the app's
+Keychain-protected session. Keep unencrypted session files private and
+outside the checkout.
+
+[Live release checks](LIVE_TESTING.md) require separate local authorization.
 
 ## License
 

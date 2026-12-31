@@ -81,12 +81,12 @@ test("authenticated tools reject a logged-out synthetic page", async () => {
   };
   const context = { pages: () => [page] };
 
-  await assert.rejects(listCharacters(context), /mysterium-auth login/);
-  await assert.rejects(listMyCampaigns(context), /mysterium-auth login/);
-  await assert.rejects(listLibrary(context), /mysterium-auth login/);
-  await assert.rejects(readBook(context, { bookSlug: "synthetic-handbook" }), /mysterium-auth login/);
-  await assert.rejects(readPage(context), /mysterium-auth login/);
-  await assert.rejects(capturePageScreenshot(context), /mysterium-auth login/);
+  await assert.rejects(listCharacters(context), /MYSTERIUM_SESSION_PATH/);
+  await assert.rejects(listMyCampaigns(context), /MYSTERIUM_SESSION_PATH/);
+  await assert.rejects(listLibrary(context), /MYSTERIUM_SESSION_PATH/);
+  await assert.rejects(readBook(context, { bookSlug: "synthetic-handbook" }), /MYSTERIUM_SESSION_PATH/);
+  await assert.rejects(readPage(context), /MYSTERIUM_SESSION_PATH/);
+  await assert.rejects(capturePageScreenshot(context), /MYSTERIUM_SESSION_PATH/);
 });
 
 test("character-service access denials are not misreported as expired authentication", async () => {
@@ -96,5 +96,5 @@ test("character-service access denials are not misreported as expired authentica
 
 test("character-service 401 responses use the shared authentication error", async () => {
   const context = contextFor(() => ({ kind: "service-http-error", status: 401 }));
-  await assert.rejects(getCharacter(context, "4242"), /mysterium-auth login/);
+  await assert.rejects(getCharacter(context, "4242"), /MYSTERIUM_SESSION_PATH/);
 });
