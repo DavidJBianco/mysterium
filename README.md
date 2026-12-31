@@ -43,8 +43,11 @@ extends it with tools for play and campaign preparation.
 
 ## Install on macOS
 
-Use an Apple Silicon Mac with macOS 15 or later. From a
-[release](https://github.com/DavidJBianco/mysterium/releases) that offers
+The [first desktop alpha](releases/v2.0.0-alpha.1.md) is for testing on
+Apple Silicon Macs with macOS 15 or later. For the stable Docker release,
+see [v1.2.0](https://github.com/DavidJBianco/mysterium/releases/tag/v1.2.0).
+
+From a [release](https://github.com/DavidJBianco/mysterium/releases) that offers
 `Mysterium.dmg`, download the disk image and its `.sha256` file. In that
 directory run `shasum -a 256 -c Mysterium.dmg.sha256`. Open the image, drag
 Mysterium to Applications and follow the [first-launch guide](DESKTOP.md).

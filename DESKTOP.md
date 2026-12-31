@@ -9,6 +9,7 @@ adds a gold download badge. Mysterium opens a welcome window the first
 time you run this version. Later launches start quietly in the menu bar
 when Keychain allows access without prompting.
 Choose **Open Mysterium…** from the book icon to manage connections.
+The header shows the full version, including any alpha, beta or release candidate label.
 **Show in Dock** adds a Dock icon while the app runs. Clicking it brings
 the window forward.
 

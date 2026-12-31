@@ -43,24 +43,12 @@ jobs:
       - name: Resolve and validate release version
         id: version
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          LOCK_VERSION=$(node -p "require('./package-lock.json').version")
-          PREVIOUS_VERSION=$(git show "${GITHUB_SHA}^1:package.json" | node -e \
-            "let input = ''; process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => console.log(JSON.parse(input).version));")
-
-          node -e \
-            "if (!/^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?$/.test(process.argv[1])) process.exit(1)" \
-            "$VERSION"
-
-          if [ "$VERSION" != "$LOCK_VERSION" ]; then
-            echo "package.json ($VERSION) and package-lock.json ($LOCK_VERSION) versions differ" >&2
-            exit 1
-          fi
-          if [ "$VERSION" = "$PREVIOUS_VERSION" ]; then
-            echo "Release PR did not change the version from $PREVIOUS_VERSION" >&2
-            exit 1
-          fi
-
+          VERSION=$(git show "${GITHUB_SHA}^1:package.json" | node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { releaseVersion } from "./scripts/release-version.mjs";
+            const read = path => JSON.parse(readFileSync(path, "utf8"));
+            console.log(releaseVersion(read("package.json"), read("package-lock.json"), read(0)).version);
+          ')
           TAG="v$VERSION"
           if git show-ref --tags --verify --quiet "refs/tags/${TAG}"; then
             TAG_COMMIT=$(git rev-list -n 1 "$TAG")
@@ -130,10 +118,20 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
+            if [[ "$TAG" == *-* ]]; then
+              gh release edit "$TAG" --prerelease --latest=false
+            fi
             gh release upload "$TAG" bin/Mysterium.dmg bin/Mysterium.dmg.sha256 LICENSE --clobber
           else
+            options=(--generate-notes)
+            if [[ -f "releases/$TAG.md" ]]; then
+              options=(--notes-file "releases/$TAG.md")
+            fi
+            if [[ "$TAG" == *-* ]]; then
+              options+=(--prerelease --latest=false)
+            fi
             gh release create "$TAG" bin/Mysterium.dmg bin/Mysterium.dmg.sha256 LICENSE \
               --target "$GITHUB_SHA" \
               --title "$TAG" \
-              --generate-notes
+              "${options[@]}"
           fi

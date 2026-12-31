@@ -37,6 +37,9 @@ struct Dashboard: View {
                         .foregroundStyle(Color(red: 1, green: 0.94, blue: 0.76))
                     Text("Connect your AI client to your D&D Beyond library.")
                         .foregroundStyle(.white)
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "MysteriumVersion") as? String {
+                        Text(verbatim: version).font(.caption.monospacedDigit()).foregroundStyle(.white)
+                    }
                 }
                 Spacer()
             }
