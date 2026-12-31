@@ -14,7 +14,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { EXPECTED_TOOLS } from "../support/tool-manifest.mjs";
 
-const root = resolve("bin/desktop/Mysterium.app/Contents");
+const root = resolve(process.env.MYSTERIUM_TEST_APP || "bin/desktop/Mysterium.app", "Contents");
 const node = join(root, "MacOS/node");
 const cwd = join(root, "Resources");
 const env = { PATH: "/usr/bin:/bin", PLAYWRIGHT_BROWSERS_PATH: join(cwd, "browsers") };

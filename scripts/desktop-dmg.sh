@@ -12,12 +12,20 @@ cleanup() {
     rm -rf "$stage"
 }
 trap cleanup EXIT
+layout() {
+    uv run --cache-dir bin/uv-cache --locked --script scripts/installer-layout.py "$1" "$volume"
+}
 icon="$PWD/bin/artwork/Mysterium-installer.icns"
+tiffutil -cathidpicheck bin/artwork/installer.png bin/artwork/installer@2x.png -out "$stage/installer.tiff"
 hdiutil create -fs HFS+ -format UDRW -volname Mysterium -srcfolder bin/desktop "$stage/editable.dmg"
 hdiutil attach -nobrowse -mountpoint "$volume" "$stage/editable.dmg"
 mounted=true
 cp "$icon" "$volume/.VolumeIcon.icns"
 SetFile -a C "$volume"
+ln -s /Applications "$volume/Applications"
+mkdir "$volume/.background"
+cp "$stage/installer.tiff" "$volume/.background/installer.tiff"
+layout write
 hdiutil detach "$volume"
 mounted=false
 
@@ -28,10 +36,27 @@ hdiutil attach -readonly -nobrowse -mountpoint "$volume" "$image"
 mounted=true
 cmp "$icon" "$volume/.VolumeIcon.icns"
 test "$(GetFileInfo -aC "$volume")" = 1
+cmp "$stage/installer.tiff" "$volume/.background/installer.tiff"
+layout check
 codesign --verify --strict "$volume/Mysterium.app"
+
+# Exercise a clean copy and whole-bundle replacement in a disposable folder.
+# Never write through the mounted Applications symlink.
+mkdir "$stage/Applications"
+installed="$stage/Applications/Mysterium.app"
+ditto "$volume/Mysterium.app" "$installed"
+codesign --verify --strict "$installed"
+mv "$installed" "$stage/previous.app"
+ditto "$volume/Mysterium.app" "$installed"
 hdiutil detach "$volume"
 mounted=false
 
+# Check the installed bundle only after the source volume has gone away.
+codesign --verify --strict "$installed"
+bin/menu-check "$installed/Contents"
+MYSTERIUM_TEST_APP="$installed" node --test test/desktop/package.mjs
+
 swift -module-cache-path bin/swift-cache scripts/desktop-icons.swift --set-icon "$icon" "$image"
 test "$(GetFileInfo -aC "$image")" = 1
-mv -f "$image" bin/Mysterium.dmg
+(cd "$stage" && shasum -a 256 Mysterium.dmg > Mysterium.dmg.sha256)
+mv -f "$image" "$stage/Mysterium.dmg.sha256" bin/

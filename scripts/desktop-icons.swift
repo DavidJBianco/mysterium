@@ -96,3 +96,38 @@ try png(936, 368, at: output.appendingPathComponent("Mysterium-icons.png")) { fr
         label.draw(at: NSPoint(x: x - size.width / 2, y: 27), withAttributes: attributes)
     }
 }
+
+// Only the instructions and scenery are part of the Finder background.
+// The review copy also shows the draggable items positioned by installer-layout.py.
+let landscape = try vector("Installer")
+func installer(scale: Int, preview: Bool = false) throws {
+    let file = preview ? "Mysterium-installer-preview.png" : (scale == 1 ? "installer.png" : "installer@2x.png")
+    try png(680 * scale, 416 * scale, at: output.appendingPathComponent(file)) { frame in
+        let context = NSGraphicsContext.current!.cgContext
+        context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        landscape.draw(in: NSRect(x: 0, y: 0, width: 680, height: 416))
+        func label(_ text: String, font: NSFont, color: NSColor, x: CGFloat = 340, top: CGFloat) {
+            let style: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            let size = text.size(withAttributes: style)
+            text.draw(at: NSPoint(x: (x - size.width / 2).rounded(), y: 416 - top - size.height), withAttributes: style)
+        }
+        let ink = NSColor(srgbRed: 0.20, green: 0.12, blue: 0.36, alpha: 1)
+        label("Install Mysterium", font: NSFont(name: "Baskerville-SemiBold", size: 38) ?? .boldSystemFont(ofSize: 34),
+              color: NSColor(srgbRed: 1, green: 0.94, blue: 0.76, alpha: 1), top: 20)
+        label("Drag Mysterium to the Applications folder.", font: .systemFont(ofSize: 16, weight: .medium),
+              color: .white, top: 75)
+        label("Eject the disk image, then open Mysterium from Applications.",
+              font: .systemFont(ofSize: 15, weight: .medium), color: ink, top: 349)
+        label("Choose Sign In to D&D Beyond from the book icon in the menu bar.",
+              font: .systemFont(ofSize: 14), color: ink, top: 374)
+        if preview {
+            icon(NSRect(x: 110, y: 140, width: 112, height: 112), installer: false)
+            NSWorkspace.shared.icon(forFile: "/Applications").draw(in: NSRect(x: 458, y: 140, width: 112, height: 112))
+            label("Mysterium", font: .systemFont(ofSize: 13), color: .black, x: 166, top: 281)
+            label("Applications", font: .systemFont(ofSize: 13), color: .black, x: 514, top: 281)
+        }
+    }
+}
+try installer(scale: 1)
+try installer(scale: 2)
+try installer(scale: 2, preview: true)

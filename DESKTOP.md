@@ -9,11 +9,21 @@ adds a gold download badge. Mysterium starts in the menu bar. Choose
 **Show in Dock** to keep the full-color icon in the Dock while the app
 runs. Clicking it reopens the menu.
 
+## Install or update
+
+Open `Mysterium.dmg` and drag **Mysterium** onto the **Applications** shortcut.
+If updating, quit the running app first and choose **Replace** when Finder
+asks. The app stores your settings and session outside the app bundle.
+Eject the disk image once the copy finishes.
+
+This development preview has an ad hoc signature and has not been notarized.
+macOS may block a downloaded copy. For local development you can also run
+`bin/desktop/Mysterium.app` directly. Copy your client configuration again
+if you move the app after setup.
+
 ## First launch
 
-1. Open the disk image, drag **Mysterium** to Applications, and launch it.
-   For a development build, open `bin/desktop/Mysterium.app` directly.
-   The preview has an ad hoc signature and has not been notarized.
+1. Open **Mysterium** from Applications. Look for the book in the menu bar.
 2. Choose **Sign In to D&D Beyond** from the book icon in the menu bar.
    Complete the normal login in the temporary browser window. Keep it open.
 3. Within five minutes choose **Finish Sign-In**. The helper closes the
@@ -82,14 +92,16 @@ successful sign-in or forgetting a session.
 Build on Apple Silicon with Xcode command line tools, Node, Go and Make.
 Run `make deps` and install the matching browser with
 `npx playwright install chromium` if it is missing. Then run the desired
-target from the project root.
+target from the project root. Only the disk image target also needs `uv`.
+It installs the locked Finder metadata tools into a build cache under
+`bin/` on first use. These tools do not ship with the app.
 
 | Target | Result |
 | --- | --- |
 | `make desktop-icons` | Render both macOS icon sets and a light and dark menu preview under `bin/artwork/` |
 | `make desktop` | Build `bin/desktop/Mysterium.app` |
 | `make desktop-test` | Build and check menu startup and shutdown, bundled Chromium and two stdio clients |
-| `make desktop-dmg` | Run the package checks and create `bin/Mysterium.dmg` |
+| `make desktop-dmg` | Build and test `bin/Mysterium.dmg` and write `bin/Mysterium.dmg.sha256` |
 | `make test` | Run offline host, MCP and browser tests without Docker, including concurrent stdio and HTTP clients |
 | `make test-docker` | Separately build and check the Docker distribution |
 
@@ -98,6 +110,14 @@ download badge conventions as [Concordium](https://github.com/DavidJBianco/Conco
 The build sets the installer icon on the local DMG and on the mounted
 volume. File transfers can strip the Finder metadata from the DMG file.
 The badge on the mounted volume travels inside the image.
+
+The image includes a Retina background and saved Finder icon positions.
+See `bin/artwork/Mysterium-installer-preview.png` for a rendering.
+The build mounts the compressed image read-only, checks its layout, verifies
+the app signature and simulates installing and replacing the bundle in a
+temporary Applications folder. After ejecting the image it runs the menu,
+Chromium, stdio and loopback HTTP checks against the copied bundle.
+Verify the local checksum with `(cd bin && shasum -a 256 -c Mysterium.dmg.sha256)`.
 
 The packager downloads and checks a pinned standalone Node archive on the
 first build. Set `MYSTERIUM_NODE_ARCHIVE` to a cached copy of

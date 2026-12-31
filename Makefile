@@ -131,12 +131,15 @@ desktop: build-server desktop-icons
 	swiftc -parse-as-library -target arm64-apple-macosx15.0 -O -module-cache-path "$(CURDIR)/bin/swift-cache" companion/macos/*.swift -o bin/MysteriumMenu
 	node scripts/package-desktop.mjs
 
-desktop-test: desktop
-	swiftc -parse-as-library -D MENU_CHECK -module-cache-path "$(CURDIR)/bin/swift-cache" companion/macos/Mysterium.swift test/desktop/MenuCheck.swift -o bin/menu-check
+bin/menu-check: companion/macos/Mysterium.swift test/desktop/MenuCheck.swift
+	mkdir -p bin
+	swiftc -parse-as-library -D MENU_CHECK -module-cache-path "$(CURDIR)/bin/swift-cache" $^ -o $@
+
+desktop-test: desktop bin/menu-check
 	bin/menu-check "$(CURDIR)/bin/desktop/Mysterium.app/Contents"
 	node --test test/desktop/package.mjs
 
-desktop-dmg: desktop-test
+desktop-dmg: desktop bin/menu-check
 	sh scripts/desktop-dmg.sh
 
 .PHONY: live-test-desktop
