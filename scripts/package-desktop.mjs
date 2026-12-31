@@ -19,6 +19,8 @@ const resources = join(contents, "Resources");
 try {
   await mkdir(mac, { recursive: true });
   await mkdir(resources);
+  await copyFile("bin/artwork/Mysterium.icns", join(resources, "Mysterium.icns"));
+  await copyFile("companion/artwork/Menu.svg", join(resources, "Menu.svg"));
   if (!process.env.MYSTERIUM_NODE_ARCHIVE && await digest(archive).catch(() => "") !== checksum) {
     const download = join(stage, "runtime.tar.gz");
     run("curl", "--fail", "--location", "--proto", "=https", "--max-time", "180",
@@ -58,6 +60,7 @@ try {
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>io.github.davidjbianco.Mysterium</string>
 <key>CFBundleExecutable</key><string>MysteriumMenu</string>
+<key>CFBundleIconFile</key><string>Mysterium.icns</string>
 <key>CFBundleName</key><string>Mysterium</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${metadata.version}</string>

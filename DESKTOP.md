@@ -4,6 +4,11 @@ This local preview supports Apple Silicon Macs running macOS 15 or later.
 The app includes its own Node runtime, Playwright and matching Chromium.
 Docker and a separate browser installation are unnecessary.
 
+The amethyst die above an open book identifies the app. The disk image
+adds a gold download badge. Mysterium starts in the menu bar. Choose
+**Show in Dock** to keep the full-color icon in the Dock while the app
+runs. Clicking it reopens the menu.
+
 ## First launch
 
 1. Open the disk image, drag **Mysterium** to Applications, and launch it.
@@ -81,11 +86,18 @@ target from the project root.
 
 | Target | Result |
 | --- | --- |
+| `make desktop-icons` | Render both macOS icon sets and a light and dark menu preview under `bin/artwork/` |
 | `make desktop` | Build `bin/desktop/Mysterium.app` |
 | `make desktop-test` | Build and check menu startup and shutdown, bundled Chromium and two stdio clients |
 | `make desktop-dmg` | Run the package checks and create `bin/Mysterium.dmg` |
 | `make test-core` | Run the cross-platform server tests, including synthetic concurrent stdio and HTTP clients |
 | `make test` | Run the full non-live suite including Docker regression coverage |
+
+The editable [SVG artwork](companion/artwork/) uses the same die and
+download badge conventions as [Concordium](https://github.com/DavidJBianco/Concordium).
+The build sets the installer icon on the local DMG and on the mounted
+volume. File transfers can strip the Finder metadata from the DMG file.
+The badge on the mounted volume travels inside the image.
 
 The packager downloads and checks a pinned standalone Node archive on the
 first build. Set `MYSTERIUM_NODE_ARCHIVE` to a cached copy of

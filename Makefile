@@ -18,6 +18,7 @@ AUTH_LDFLAGS = -s -w -X main.version=$(PACKAGE_VERSION) -X main.defaultImage=$(I
 help:
 	@printf '%s\n' \
 		'make deps         Install the locked Node dependencies when needed' \
+		'make desktop-icons  Render the app, installer and menu bar artwork' \
 		'make desktop      Build the Apple Silicon menu bar app' \
 		'make desktop-test Build and exercise the app without a session' \
 		'make desktop-dmg  Test and package the local macOS disk image' \
@@ -116,8 +117,14 @@ login: image helper
 run: image
 	docker run --rm --interactive --volume mysterium-session:/home/mcp/.config/mysterium:ro "$(IMAGE)"
 
-.PHONY: desktop desktop-test desktop-dmg
-desktop: build-server
+.PHONY: desktop-icons desktop desktop-test desktop-dmg
+desktop-icons:
+	mkdir -p bin/artwork
+	swift -module-cache-path bin/swift-cache scripts/desktop-icons.swift bin/artwork
+	iconutil -c icns bin/artwork/Mysterium.iconset -o bin/artwork/Mysterium.icns
+	iconutil -c icns bin/artwork/Mysterium-installer.iconset -o bin/artwork/Mysterium-installer.icns
+
+desktop: build-server desktop-icons
 	test "$$(uname -s)-$$(uname -m)" = Darwin-arm64
 	mkdir -p bin
 	go -C cmd/mysterium-auth build -tags desktop -trimpath -ldflags "-s -w" -o "$(CURDIR)/bin/mysterium" .
@@ -130,7 +137,7 @@ desktop-test: desktop
 	node --test test/desktop/package.mjs
 
 desktop-dmg: desktop-test
-	hdiutil create -ov -fs HFS+ -volname Mysterium -srcfolder bin/desktop -format UDZO bin/Mysterium.dmg
+	sh scripts/desktop-dmg.sh
 
 .PHONY: live-test-desktop
 live-test-desktop: deps

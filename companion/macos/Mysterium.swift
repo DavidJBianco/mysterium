@@ -15,6 +15,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
+    var menuIcon: NSImage? { item.button?.image }
     private let settings = UserDefaults.standard
     private let root: URL
     private let home: URL
@@ -41,13 +42,22 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings.register(defaults: ["port": 47831])
-        item.button?.image = NSImage(systemSymbolName: "book.closed", accessibilityDescription: "Mysterium")
+        let mark = NSImage(contentsOf: root.appendingPathComponent("Resources/Menu.svg"))
+        mark?.isTemplate = true
+        mark?.accessibilityDescription = "Mysterium"
+        item.button?.image = mark ?? NSImage(systemSymbolName: "book.closed", accessibilityDescription: "Mysterium")
+        if settings.bool(forKey: "showInDock") { NSApp.setActivationPolicy(.regular) }
         item.button?.toolTip = "Mysterium"
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
         signal(SIGPIPE, SIG_IGN)
         start()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { item.button?.performClick(nil) }
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -185,6 +195,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Change Port…", #selector(changePort), !busy)
         }
         menu.addItem(.separator())
+        add("Show in Dock", #selector(toggleDock))
+        menu.items.last?.state = settings.bool(forKey: "showInDock") ? .on : .off
         if worker == nil { add("Start Server", #selector(start)) }
         else { add("Stop Server", #selector(stop)) }
         add("Quit Mysterium", #selector(quit))
@@ -204,6 +216,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func verify() { send("verify") }
     @objc private func forget() {
         if alert("Forget this Mac’s session?", "Disconnects clients and removes the saved session. Your D&D Beyond login elsewhere is unaffected.", confirm: "Forget") { send("forget") }
+    }
+    @objc private func toggleDock() {
+        let show = !settings.bool(forKey: "showInDock")
+        if NSApp.setActivationPolicy(show ? .regular : .accessory) {
+            settings.set(show, forKey: "showInDock")
+        }
     }
     @objc private func stop() { try? input?.close() }
     @objc private func quit() { NSApp.terminate(nil) }

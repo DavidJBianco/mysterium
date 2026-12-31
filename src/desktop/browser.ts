@@ -6,8 +6,9 @@ import type { SessionStore } from "./vault.js";
 const signIn = "Sign in to D&D Beyond from the Mysterium menu bar app, then retry.";
 export async function launchDesktopBrowser() {
   const { chromium } = await import("playwright");
-  // Use the full bundled browser in both modes, without a second headless shell.
-  return chromium.launch({ channel: "chromium", headless: true, chromiumSandbox: true });
+  // Use Playwright's matching full browser for both modes. An explicit path
+  // prevents the registry from writing a cache marker into the signed bundle.
+  return chromium.launch({ executablePath: chromium.executablePath(), headless: true, chromiumSandbox: true });
 }
 
 export interface ClientBrowser extends BrowserScope {

@@ -17,7 +17,7 @@ struct MenuCheck {
         let companion = Companion(root: contents, home: home)
         let menu = NSMenu()
         var stage = 0
-        UserDefaults.standard.setVolatileDomain(["http": false], forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(["http": false, "showInDock": false], forName: UserDefaults.argumentDomain)
         app.delegate = companion
         let deadline = Date().addingTimeInterval(15)
         Task { @MainActor in
@@ -30,6 +30,9 @@ struct MenuCheck {
                     precondition(titles.contains("0 clients · Browser idle"))
                     precondition(titles.contains("Sign In to D&D Beyond…"))
                     precondition(titles.contains("Streamable HTTP"))
+                    precondition(menu.item(withTitle: "Show in Dock")?.state == .off)
+                    precondition(companion.menuIcon?.isTemplate == true)
+                    precondition(companion.menuIcon?.size == NSSize(width: 18, height: 18))
                     stage = 1
                     let stop = menu.item(withTitle: "Stop Server")!
                     app.sendAction(stop.action!, to: stop.target, from: stop)

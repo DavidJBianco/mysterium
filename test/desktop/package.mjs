@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -19,6 +19,17 @@ const node = join(root, "MacOS/node");
 const cwd = join(root, "Resources");
 const env = { PATH: "/usr/bin:/bin", PLAYWRIGHT_BROWSERS_PATH: join(cwd, "browsers") };
 
+test("the app registers its unbadged Dock icon and bundles the menu template", async () => {
+  const registered = execFileSync("plutil", ["-extract", "CFBundleIconFile", "raw", join(root, "Info.plist")],
+    { encoding: "utf8" }).trim();
+  assert.equal(registered, "Mysterium.icns");
+  const app = await readFile(join(cwd, registered));
+  assert.equal(app.toString("ascii", 0, 4), "icns");
+  assert.ok(app.equals(await readFile("bin/artwork/Mysterium.icns")));
+  assert.ok(!app.equals(await readFile("bin/artwork/Mysterium-installer.icns")));
+  assert.ok((await readFile(join(cwd, "Menu.svg"))).equals(await readFile("companion/artwork/Menu.svg")));
+});
+
 test("standalone runtime launches bundled Chromium without an installed browser or session", () => {
   execFileSync(node, ["--input-type=module", "-e", `
     import { launchDesktopBrowser } from "./dist/desktop/browser.js";
@@ -29,6 +40,8 @@ test("standalone runtime launches bundled Chromium without an installed browser 
       if (await page.title() !== "Offline test") throw new Error("Browser smoke failed");
     } finally { await browser.close(); }
   `], { env, cwd, timeout: 30000 });
+  // First launch must leave all sealed resources intact.
+  execFileSync("codesign", ["--verify", "--strict", resolve(root, "..")]);
 });
 
 test("packaged server and stdio relay run in a clean home with HTTP disabled", { timeout: 15000 }, async t => {
