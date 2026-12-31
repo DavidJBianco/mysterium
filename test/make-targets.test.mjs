@@ -6,7 +6,6 @@ function dryRun(target) {
   return spawnSync("make", ["-n", target], {
     cwd: new URL("..", import.meta.url),
     encoding: "utf8",
-    env: { ...process.env, BUILD_DOCKER_IMAGE: "1" },
   });
 }
 
@@ -14,24 +13,24 @@ function occurrences(value, pattern) {
   return [...value.matchAll(pattern)].length;
 }
 
-test("make test builds and runs every non-live bundle exactly once", () => {
+test("make test builds and runs the offline host suite without Docker", () => {
   const result = dryRun("test");
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /npm run build/);
   assert.match(result.stdout, /go -C cmd\/mysterium-auth build/);
   assert.match(result.stdout, /npm run test:offline/);
   assert.match(result.stdout, /npm run test:browser:only/);
-  assert.match(result.stdout, /docker build --tag "mysterium:test"/);
-  assert.match(result.stdout, /npm run "test:docker:run"/);
-  assert.doesNotMatch(result.stdout, /test:live/);
+  assert.doesNotMatch(result.stdout, /\bdocker\b|test:live/i);
+  assert.equal(dryRun("test-core").stdout, result.stdout);
 });
 
-test("make test-release reuses one candidate image for offline and live Docker tests", () => {
+test("make test-release runs offline checks and the signed-in desktop suite", () => {
   const result = dryRun("test-release");
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(occurrences(result.stdout, /docker build --tag "mysterium:test"/g), 1);
-  assert.match(result.stdout, /MYSTERIUM_TEST_IMAGE="mysterium:test" npm run "test:docker:run"/);
-  assert.match(result.stdout, /MYSTERIUM_LIVE_IMAGE="mysterium:test" MYSTERIUM_LIVE_SKIP_BUILD=1 npm run test:live:docker/);
+  assert.equal(occurrences(result.stdout, /npm run test:browser:only/g), 1);
+  assert.equal(occurrences(result.stdout, /MYSTERIUM_LIVE_TRANSPORT=desktop npm run test:live/g), 1);
+  assert.doesNotMatch(result.stdout, /docker|package-desktop/);
+  assert.match(dryRun("live-test-host").stdout, /MYSTERIUM_LIVE_TRANSPORT=host npm run test:live/);
 });
 
 test("targeted Make tests build only the artifacts they exercise", () => {
@@ -41,11 +40,16 @@ test("targeted Make tests build only the artifacts they exercise", () => {
   assert.match(browser.stdout, /npm run test:browser:only/);
   assert.doesNotMatch(browser.stdout, /docker build|go -C cmd\/mysterium-auth build/);
 
-  const docker = dryRun("test-docker");
-  assert.equal(docker.status, 0, docker.stderr);
-  assert.match(docker.stdout, /docker build --tag "mysterium:test"/);
-  assert.match(docker.stdout, /npm run "test:docker:run"/);
-  assert.doesNotMatch(docker.stdout, /npm run test:offline|test:live/);
+  for (const target of ["build", "desktop-test", "desktop-dmg"]) {
+    const result = dryRun(target);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /npm run build/);
+    assert.doesNotMatch(result.stdout, /docker|test:live|mysterium-auth"? login/);
+    if (target === "desktop-dmg") assert.match(result.stdout, /sh scripts\/desktop-dmg.sh/);
+  }
+  for (const target of ["image", "test-image", "test-docker", "release-catalog"]) {
+    assert.notEqual(dryRun(target).status, 0, target);
+  }
 });
 
 test("the obsolete make test-all target is removed", () => {

@@ -302,12 +302,24 @@ func loginInExistingBrowser(ctx context.Context, candidate browserCandidate, end
 }
 
 func loginInEphemeralBrowser(ctx context.Context, candidate browserCandidate, reader *bufio.Reader) (storageState, error) {
+	return loginWithTemporaryProfile(ctx, candidate, reader, nil)
+}
+
+func loginWithTemporaryProfile(ctx context.Context, candidate browserCandidate, reader *bufio.Reader, startPage func(string) (string, error)) (storageState, error) {
 	profile, cleanup, err := temporaryProfile("mysterium-auth-browser-")
 	if err != nil {
 		return storageState{}, fmt.Errorf("create temporary browser profile: %w", err)
 	}
 	defer cleanup()
-	command := exec.Command(candidate.Path, ephemeralLoginArgs(profile)...)
+	args := ephemeralLoginArgs(profile)
+	if startPage != nil {
+		location, err := startPage(profile)
+		if err != nil {
+			return storageState{}, fmt.Errorf("prepare temporary sign-in page: %w", err)
+		}
+		args[len(args)-1] = location
+	}
+	command := exec.Command(candidate.Path, args...)
 	if err := command.Start(); err != nil {
 		return storageState{}, fmt.Errorf("open uncontrolled temporary browser: %w", err)
 	}

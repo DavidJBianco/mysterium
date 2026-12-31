@@ -52,7 +52,9 @@ test("storage-state validation accepts only D&D Beyond state", () => {
   assert.throws(() => validateStorageState("{}"), /cookies and origins arrays/);
   const expired = structuredClone(validState);
   expired.cookies[0].expires = 1;
-  assert.throws(() => validateStorageState(JSON.stringify(expired)), /only expired cookies/);
+  assert.throws(() => validateStorageState(JSON.stringify(expired)), {
+    name: "AuthenticationRequiredError", message: /only expired cookies/,
+  });
 });
 
 test("authentication errors give the host-helper instruction", () => {

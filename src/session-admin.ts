@@ -56,7 +56,7 @@ async function importSession(live: boolean): Promise<void> {
   const candidate = await readStandardInput();
   validateStorageState(candidate);
   const sessionDirectory = dirname(SESSION_PATH);
-  await mkdir(sessionDirectory, { recursive: true });
+  await mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
   const suffix = `${process.pid}-${Date.now()}`;
   const candidatePath = join(sessionDirectory, `.session-${suffix}.json`);
   const metadataCandidate = join(sessionDirectory, `.session-meta-${suffix}.json`);
@@ -90,7 +90,7 @@ async function validateSession(live: boolean): Promise<void> {
   try {
     metadata = JSON.parse(await readFile(METADATA_PATH, "utf8")) as Record<string, unknown>;
   } catch {
-    throw new Error("Session metadata is missing or malformed; run mysterium-auth login.");
+    throw new Error("Session metadata is missing or malformed; run bin/mysterium-auth login.");
   }
   if (
     metadata.schemaVersion !== SESSION_SCHEMA_VERSION ||
@@ -98,7 +98,7 @@ async function validateSession(live: boolean): Promise<void> {
     typeof metadata.serverVersion !== "string" || metadata.serverVersion.length === 0 ||
     typeof metadata.createdAt !== "string" || Number.isNaN(Date.parse(metadata.createdAt))
   ) {
-    throw new Error("Session metadata is incompatible; run mysterium-auth login.");
+    throw new Error("Session metadata is incompatible; run bin/mysterium-auth login.");
   }
   if (live) await verifyLive(SESSION_PATH);
   emit({

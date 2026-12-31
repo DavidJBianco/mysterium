@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="416" viewBox="0 0 680 416">
+  <title>Mysterium installer</title>
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#160f32"/>
+      <stop offset=".6" stop-color="#382264"/>
+      <stop offset="1" stop-color="#885acf"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#e7dcf9"/>
+      <stop offset=".57" stop-color="#faf7ff"/>
+      <stop offset="1" stop-color="#eee8f8"/>
+    </linearGradient>
+    <linearGradient id="ink">
+      <stop stop-color="#b195e7"/>
+      <stop offset="1" stop-color="#5732aa"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#paper)" d="M0 0H680V416H0Z"/>
+  <path fill="url(#night)" d="M0 0H680V146H0Z"/>
+  <g fill="#fff1bd">
+    <path d="M87 20Q88 33 98 36Q88 39 87 52Q86 39 76 36Q86 33 87 20ZM565 51Q566 60 572 62Q566 64 565 73Q564 64 558 62Q564 60 565 51Z"/>
+    <path d="M40 49l1 5 4 1-4 1-1 5-1-5-4-1 4-1ZM134 63l1 4 3 1-3 1-1 4-1-4-3-1 3-1ZM594 17l1 6 5 1-5 1-1 6-1-6-5-1 5-1Z"/>
+    <circle cx="17" cy="22" r="1.3"/><circle cx="60" cy="17" r="1"/>
+    <circle cx="109" cy="53" r="1"/><circle cx="146" cy="30" r="1.5"/>
+    <circle cx="162" cy="57" r="1"/><circle cx="532" cy="25" r="1"/>
+    <circle cx="525" cy="53" r="1.5"/><circle cx="601" cy="60" r="1"/>
+    <circle cx="661" cy="28" r="1"/><circle cx="64" cy="70" r="1.2"/>
+  </g>
+  <path fill="#ffcf70" d="M636 17a17 17 0 1 0 17 25 19 19 0 0 1-17-25Z"/>
+  <!-- Mountain silhouettes behind two facing pages. -->
+  <path fill="#865bc0" d="M0 105 86 82 119 100 154 88 229 118 287 112 340 125 440 107 477 115 533 85 571 106 680 65V146H0Z"/>
+  <path fill="#57378c" d="M0 68 38 94 84 78 145 120 175 109 246 136H0ZM428 135 524 107 556 113 609 74 680 104V140Z"/>
+  <path fill="#2b1c55" d="M0 96 55 110 98 98 178 134H0ZM488 134 562 102 594 111 660 71 680 84V134Z"/>
+  <path fill="url(#paper)" stroke="#efbf69" stroke-width="2" d="M-2 121Q190 107 340 145Q490 107 682 121V420H-2Z"/>
+  <path fill="url(#ink)" d="M267 220 282 214 386 217 369 197 408 220 369 243 386 223 282 226Z"/>
+  <path fill="#dab060" d="M253 211 260 220 253 229 246 220Z"/>
+  <path stroke="#baa6ce" d="M94 328.5H321M359 328.5H586"/>
+  <path fill="#8560c6" d="M340 318Q341 326 349 328Q341 330 340 338Q339 330 331 328Q339 326 340 318Z"/>
+</svg>

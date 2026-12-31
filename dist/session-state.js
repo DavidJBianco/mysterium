@@ -1,10 +1,15 @@
 export const SESSION_SCHEMA_VERSION = 1;
 export const MAX_SESSION_BYTES = 1_048_576;
-export const AUTH_REQUIRED_MESSAGE = "D&D Beyond authentication is missing or expired. Ask the user to run mysterium-auth login on the Docker host, complete authentication in the browser, and then retry this request.";
+export const AUTH_REQUIRED_MESSAGE = "D&D Beyond authentication is missing or expired. Ask the user to run bin/mysterium-auth login from the project directory, complete authentication in the browser, and then retry this request.";
 export class AuthenticationRequiredError extends Error {
     constructor(message = AUTH_REQUIRED_MESSAGE) {
         super(message);
         this.name = "AuthenticationRequiredError";
+    }
+}
+export class SessionCheckError extends Error {
+    constructor() {
+        super("Could not verify the D&D Beyond session. Check your connection and retry.");
     }
 }
 export function isDdbHostname(hostname) {
@@ -54,7 +59,7 @@ export function validateStorageState(input) {
     }
     const now = Date.now() / 1000;
     if (!state.cookies.some((cookie) => cookie.expires === -1 || Number(cookie.expires) > now)) {
-        throw new Error("Session state contains only expired cookies.");
+        throw new AuthenticationRequiredError("Session state contains only expired cookies.");
     }
     for (const originEntry of state.origins) {
         if (!originEntry || typeof originEntry !== "object" || Array.isArray(originEntry)) {
@@ -88,11 +93,11 @@ export function validateStorageState(input) {
 }
 export async function isLoggedInOnCurrentPage(page) {
     try {
-        const currentUrl = page.url();
-        if (!currentUrl.includes("dndbeyond.com") || currentUrl.includes("/login") || currentUrl.includes("/sign-in")) {
-            return false;
-        }
+        throwIfAuthenticationRedirect(page);
         return await page.evaluate(() => {
+            // A blank home page provides no evidence of a signed-in session.
+            if (location.pathname === "/" && !document.body?.innerText.trim())
+                throw new Error("Empty page");
             const signIn = Array.from(document.querySelectorAll("a, button")).find((element) => {
                 const text = (element.textContent ?? "").trim().toLowerCase();
                 return text === "sign in" || text === "log in";
@@ -100,8 +105,10 @@ export async function isLoggedInOnCurrentPage(page) {
             return !signIn;
         });
     }
-    catch {
-        return false;
+    catch (error) {
+        if (error instanceof AuthenticationRequiredError)
+            return false;
+        throw new SessionCheckError();
     }
 }
 export function throwIfAuthenticationRedirect(page) {
@@ -120,12 +127,25 @@ export function throwIfAuthenticationRedirect(page) {
         throw new AuthenticationRequiredError();
     }
 }
+export async function checkSessionPage(page) {
+    try {
+        const response = await page.goto("https://www.dndbeyond.com", { waitUntil: "domcontentloaded", timeout: 15_000 });
+        const status = response?.status?.() ?? 200;
+        if (status === 401)
+            return false;
+        if (status >= 400)
+            throw new SessionCheckError();
+        await page.waitForTimeout(2_000);
+        return await isLoggedInOnCurrentPage(page);
+    }
+    catch {
+        throw new SessionCheckError();
+    }
+}
 export async function verifyContextAuthentication(context) {
     const page = await context.newPage();
     try {
-        await page.goto("https://www.dndbeyond.com", { waitUntil: "domcontentloaded", timeout: 15_000 });
-        await page.waitForTimeout(2_000);
-        if (!(await isLoggedInOnCurrentPage(page)))
+        if (!(await checkSessionPage(page)))
             throw new AuthenticationRequiredError();
     }
     finally {

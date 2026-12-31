@@ -6,9 +6,8 @@ release plan or pull request.
 
 ## Testing foundation
 
-- [x] Exercise the MCP server through the actual Docker image in offline CI:
-  start the image over stdio, complete MCP initialization, list tools, and call
-  tools against a synthetic backend with container networking disabled.
+- [x] Exercise the host MCP server over stdio in synthetic Chromium and run
+  installer, upgrade, welcome window and packaged transport checks on macOS.
 - [x] Maintain a coverage matrix for every registered MCP tool. Each tool
   should have, at minimum, an offline successful call, MCP input/schema checks,
   and a representative dependency or browser failure asserted through
@@ -19,32 +18,7 @@ release plan or pull request.
 - [x] Add real-Playwright browser integration tests against small synthetic
   local HTML fixtures. Fixtures must contain no session data, account data, or
   copyrighted sourcebook text.
-- [x] Add Docker tests for the unprivileged runtime user, explicit writable
-  session administration, read-only MCP session mounts, missing session, file
-  permissions, process shutdown, and absence of credentials in image layers.
-- [x] Add Docker MCP Toolkit integration coverage beyond a plain `docker run`,
-  including catalog loading and an MCP call through a Toolkit profile where
-  the test environment supports it.
-- [ ] Evaluate making the authoritative non-live suite fully containerized so
-  linting, type checks, Node unit/MCP/browser tests, Go helper tests, and
-  production-image tests run in a consistent Linux environment on macOS,
-  Windows, and Linux hosts. Retain focused host targets for fast iteration,
-  reuse the same candidate image across applicable stages, and weigh the added
-  Docker requirement and runtime before changing the current test workflow.
-
-## Container engine portability
-
-- [ ] Evaluate first-class Podman support alongside Docker while keeping Docker
-  MCP Toolkit behavior unchanged. Reuse the same OCI image, add an explicit
-  Docker-or-Podman engine selection to `mysterium-auth`, Make and npm scripts,
-  direct MCP client configuration, and offline/live container runners. Preserve
-  helper-owned volume labels, stdin-only session import, read-only normal
-  mounts, offline preflight checks, and refusal to adopt unknown state. Add
-  shared engine-neutral tests plus rootless Podman CI and auth-helper integration
-  coverage; verify named-volume ownership, stdio and signal handling, synthetic
-  Playwright execution, and Podman-machine behavior on macOS and Windows.
-  Document that Docker and Podman keep separate images and session volumes and
-  require separate authentication initialization.
+- [ ] Add native installer checks for Linux and Windows when those builds exist.
 
 ## Live test suite
 
@@ -198,28 +172,23 @@ release plan or pull request.
   for the production MCP App contract and verify inline viewing plus download
   in Codex Desktop. Record the exact client version and results. This follow-up
   does not block the initial Claude-only PDF export implementation.
-- [ ] **Docker MCP Toolkit PDF App compatibility:** Retest after Docker MCP
-  Gateway forwards the standardized `io.modelcontextprotocol/ui` capability to
-  downstream servers. Until then, use Claude Desktop's direct container stdio
-  configuration for PDF viewing; Toolkit-routed calls fail closed before
-  browser acquisition.
 - [x] After both probes pass, remove `mysterium_download_character` and add a clearly
   named read-only character-sheet PDF export tool. Drive the documented visible
   export workflow, enforce timeout and size limits, and deliver the PDF through
   a Claude-compatible MCP App with an inline viewer, download control, app-only
   byte-reading tool, and small structured JSON metadata. Never persist it in
-  the normal container. Cover missing characters,
+  the running app. Cover missing characters,
   unavailable export controls, popup/download failures, invalid or oversized
   responses, cleanup, redaction, Claude delivery, and a bounded live success.
   Keep the viewer and its dependencies license-compliant, self-contained, and
-  inside the production container; do not introduce an external helper app.
+  inside the app bundle.
   Implemented with a source-owned shared Mysterium viewer shell and read-only
   Mozilla PDF.js renderer, a two-entry/50 MiB in-memory cache with 60-minute
   sliding expiry, gzip-compressed app-private restoration, app-only bounded
   byte reads, searchable page text and form values, and direct-container Claude
   Desktop delivery. Offline, Docker, audit, live acquisition, inline rendering,
   viewer controls, download, and downloaded-file opening were verified; Codex
-  and Toolkit Apps forwarding remain follow-ups.
+  compatibility remains a follow-up.
 - [x] **`mysterium_get_campaign` enrichment:** Use the observed read-only campaign
   details and short-character data plus permission-aware rendered extraction.
   Return a stable JSON envelope containing campaign ID/name/status/creation

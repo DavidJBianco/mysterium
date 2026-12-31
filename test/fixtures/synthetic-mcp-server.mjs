@@ -6,16 +6,16 @@ import { createServer } from "../../dist/index.js";
 import { installSyntheticRoutes } from "../support/synthetic-routes.mjs";
 
 const browser = await chromium.launch({
-  headless: false,
+  headless: process.argv.includes("--headless"),
   args: ["--no-sandbox", "--disable-dev-shm-usage"],
 });
-const context = await browser.newContext();
+const context = await browser.newContext({ serviceWorkers: "block" });
 const routeState = await installSyntheticRoutes(context);
 const syntheticPdf = await readFile(new URL("synthetic-character-sheet.pdf", import.meta.url));
 const syntheticPortrait = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
 const server = createServer(async () => context, {
   characterPdfDependencies: {
-    createHandle: () => "docker-synthetic",
+    createHandle: () => "browser-synthetic",
     fetchPdf: async () => ({
       status: () => 200,
       url: () => "https://www.dndbeyond.com/sheet-pdfs/synthetic-character-sheet.pdf",

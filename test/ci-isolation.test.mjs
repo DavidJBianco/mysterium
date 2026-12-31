@@ -10,7 +10,7 @@ test("offline safeguard: GitHub workflows cannot invoke authenticated tests", as
   );
 
   for (const content of contents) {
-    assert.doesNotMatch(content, /npm run test:live(?::docker)?|make live-test(?:-host)?|make test-release/);
+    assert.doesNotMatch(content, /npm run test:live|make live-test|make test-release|MYSTERIUM_SESSION_PATH/);
   }
 });
 
@@ -32,8 +32,17 @@ test("release assets exclude the unsupported npm archive", async () => {
     "utf8"
   );
   assert.doesNotMatch(workflow, /npm pack|\.tgz\b/);
-  assert.match(workflow, /mysterium-auth_\*\.tar\.gz/);
-  assert.match(workflow, /make release-catalog/);
-  assert.match(workflow, /cp LICENSE release\/LICENSE/);
-  assert.match(workflow, /mysterium-auth\$3" LICENSE/);
+  assert.ok(workflow.indexOf("make desktop-dmg") < workflow.indexOf("git tag --annotate"));
+  for (const verb of ["upload", "create"]) {
+    assert.ok(workflow.includes('gh release ' + verb + ' "$TAG" bin/Mysterium.dmg bin/Mysterium.dmg.sha256 LICENSE'));
+  }
+});
+
+test("CI and release verify the installed app and never publish container images", async () => {
+  for (const name of ["ci", "release"]) {
+    const workflow = await readFile(new URL('../.github/workflows/' + name + '.yml', import.meta.url), "utf8");
+    assert.match(workflow, /runs-on: macos-15[\s\S]+make desktop-dmg/);
+    assert.match(workflow, /shasum -a 256 -c Mysterium\.dmg\.sha256/);
+    assert.doesNotMatch(workflow, /docker|ghcr\.io|packages: write/i);
+  }
 });
