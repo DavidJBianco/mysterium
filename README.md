@@ -46,10 +46,12 @@ extends it with tools for play and campaign preparation.
 ## macOS menu bar preview
 
 The [desktop proof of concept](DESKTOP.md) runs on Apple Silicon with macOS
-15 or later. It bundles Node, Playwright and Chromium. Open Mysterium, choose
-**Sign In to D&D Beyond** from the book icon, finish the browser login and
-select **Finish Sign-In**. Use the menu to copy your local stdio configuration
-or enable authenticated Streamable HTTP on loopback.
+15 or later. It bundles Node, Playwright and Chromium. Choose **Sign In…**
+in the welcome window, complete the browser login and select **Finish Sign-In**.
+Copy your local stdio configuration or enable authenticated Streamable HTTP
+on loopback. Closing the window keeps the app running in the menu bar.
+Later launches start quietly. Reopening the app brings its window forward,
+even if you launch another copy from a different folder.
 
 Multiple clients can use the same account concurrently. Each has a separate
 browser context. Mysterium closes idle contexts after one minute and quits

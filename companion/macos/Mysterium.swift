@@ -1,64 +1,114 @@
 import AppKit
+import SwiftUI
 
 #if !MENU_CHECK
 @main
 #endif
 @MainActor
-final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
     static func main() {
         let app = NSApplication.shared
         let delegate = Companion()
+        guard delegate.claimInstance() else { return }
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         withExtendedLifetime(delegate) { app.run() }
     }
 
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
     var menuIcon: NSImage? { item.button?.image }
-    private let settings = UserDefaults.standard
+    private let settings: UserDefaults
     private let root: URL
     private let home: URL
 
     init(root: URL = Bundle.main.bundleURL.appendingPathComponent("Contents"),
-         home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+         home: URL = FileManager.default.homeDirectoryForCurrentUser,
+         settings: UserDefaults = .standard) {
+        self.settings = settings
         self.root = root
         self.home = home
         super.init()
     }
-    private var worker: Process?
+    @Published private var worker: Process?
     private var input: FileHandle?
-    private var lock: FileHandle?
+    private var instance: Instance?
+    private(set) var window: NSWindow?
+    var hasWorker: Bool { worker != nil }
+    @Published private(set) var showInDock = false
     private var restarting = false
-    private var state = "Stopped"
-    private var session = "Session unchecked"
-    private var running = false
-    private var busy = false
-    private var signing = false
-    private var clients = 0
-    private var active = false
-    private var http: Bool { settings.bool(forKey: "http") }
-    private var port: Int { settings.integer(forKey: "port") }
+    @Published private(set) var state = "Stopped"
+    @Published private(set) var session = "Session unchecked"
+    @Published private(set) var running = false
+    @Published private(set) var busy = false
+    @Published private(set) var signing = false
+    @Published private(set) var clients = 0
+    @Published private(set) var active = false
+    @Published private(set) var http = false
+    @Published private(set) var port = 47831
+
+    func claimInstance() -> Bool {
+        if instance != nil { return true }
+        do {
+            instance = try Instance(home: home) { [weak self] in self?.showWindow() }
+            return instance != nil
+        } catch {
+            _ = alert("Couldn’t open Mysterium", "Check permissions on ~/.config/mysterium/desktop and try again.")
+            return false
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings.register(defaults: ["port": 47831])
+        port = settings.integer(forKey: "port")
+        http = settings.bool(forKey: "http")
+        showInDock = settings.bool(forKey: "showInDock")
         let mark = NSImage(contentsOf: root.appendingPathComponent("Resources/Menu.svg"))
         mark?.isTemplate = true
         mark?.accessibilityDescription = "Mysterium"
         item.button?.image = mark ?? NSImage(systemSymbolName: "book.closed", accessibilityDescription: "Mysterium")
-        if settings.bool(forKey: "showInDock") { NSApp.setActivationPolicy(.regular) }
+        if showInDock { NSApp.setActivationPolicy(.regular) }
         item.button?.toolTip = "Mysterium"
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
         signal(SIGPIPE, SIG_IGN)
+        if !settings.bool(forKey: "hasSeenWelcome") { showWindow() }
         start()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { item.button?.performClick(nil) }
-        return true
+        showWindow()
+        return false
     }
+
+    @objc func showWindow() {
+        if window == nil {
+            let welcome = !settings.bool(forKey: "hasSeenWelcome")
+            let dashboard = Dashboard(companion: self, welcome: welcome)
+            let host = NSHostingController(rootView: dashboard)
+            let panel = NSWindow(contentViewController: host)
+            panel.title = welcome ? "Welcome to Mysterium" : "Mysterium"
+            panel.styleMask = [.titled, .closable, .miniaturizable]
+            panel.isReleasedWhenClosed = false
+            panel.isRestorable = false
+            panel.collectionBehavior = [.moveToActiveSpace]
+            panel.delegate = self
+            // Center the complete view before AppKit's first layout pass.
+            panel.setContentSize(host.view.fittingSize)
+            panel.center()
+            window = panel
+        }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        #if !MENU_CHECK
+        NSApp.activate(ignoringOtherApps: true)
+        #endif
+        window?.makeKeyAndOrderFront(nil)
+        settings.set(true, forKey: "hasSeenWelcome")
+    }
+
+    func windowWillClose(_ notification: Notification) { window = nil }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
         try? input?.close()
@@ -78,22 +128,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
     }
 
-    private func claimLock() throws {
-        if lock != nil { return }
-        let directory = home.appendingPathComponent(".config/mysterium/desktop")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let fd = open(directory.appendingPathComponent("app.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CocoaError(.fileWriteFileExists) }
-        lock = handle
-    }
-
-    @objc private func start() {
+    @objc func start() {
         guard worker == nil else { return }
         do {
-            try claimLock()
             var config: [String: Any] = ["key": try Keychain.secret("session-key")]
             if http { config["http"] = ["port": port, "token": try Keychain.secret("http-token")] }
             var message = try JSONSerialization.data(withJSONObject: config)
@@ -130,7 +167,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch {
             try? input?.close()
             state = "Start failed"
-            _ = alert("Couldn’t start Mysterium", "Check Keychain access, folder permissions and whether another copy is running.")
+            _ = alert("Couldn’t start Mysterium", "Check Keychain access and folder permissions, then try starting the server again.")
         }
     }
 
@@ -148,7 +185,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if restarting { restarting = false; start() }
     }
 
-    private func receive(_ event: String) {
+    func receive(_ event: String) {
         switch event {
         case "ready": running = true; state = "Running"
         case "active": active = true
@@ -174,6 +211,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.target = self
             row.isEnabled = action != nil && enabled
         }
+        add("Open Mysterium…", #selector(showWindow))
+        menu.addItem(.separator())
         add("Mysterium · " + state)
         if running {
             add("\(clients) clients · Browser " + (active ? "active" : "idle"))
@@ -196,7 +235,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         add("Show in Dock", #selector(toggleDock))
-        menu.items.last?.state = settings.bool(forKey: "showInDock") ? .on : .off
+        menu.items.last?.state = showInDock ? .on : .off
         if worker == nil { add("Start Server", #selector(start)) }
         else { add("Stop Server", #selector(stop)) }
         add("Quit Mysterium", #selector(quit))
@@ -206,34 +245,36 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do { try input?.write(contentsOf: Data((command + "\n").utf8)) }
         catch { state = "Connection lost" }
     }
-    @objc private func login() {
+    @objc func login() {
         if signing {
             send("finish")
-        } else if alert("Sign in to D&D Beyond", "Use the browser window that opens. Once signed in, choose Finish Sign-In from this menu within five minutes. A successful sign-in disconnects existing MCP clients.", confirm: "Open Browser") {
+        } else if alert("Sign in to D&D Beyond", "Use the browser window that opens. Once signed in, choose Finish Sign-In in Mysterium within five minutes. A successful sign-in disconnects existing MCP clients.", confirm: "Open Browser") {
             send("login")
         }
     }
-    @objc private func verify() { send("verify") }
-    @objc private func forget() {
+    @objc func verify() { send("verify") }
+    @objc func forget() {
         if alert("Forget this Mac’s session?", "Disconnects clients and removes the saved session. Your D&D Beyond login elsewhere is unaffected.", confirm: "Forget") { send("forget") }
     }
-    @objc private func toggleDock() {
-        let show = !settings.bool(forKey: "showInDock")
+    @objc func toggleDock() {
+        let show = !showInDock
         if NSApp.setActivationPolicy(show ? .regular : .accessory) {
+            showInDock = show
             settings.set(show, forKey: "showInDock")
         }
     }
-    @objc private func stop() { try? input?.close() }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc func stop() { try? input?.close() }
+    @objc func quit() { NSApp.terminate(nil) }
     private func restart() {
         if worker == nil { start() }
         else { restarting = true; stop() }
     }
-    @objc private func toggleHTTP() {
-        settings.set(!http, forKey: "http")
+    @objc func toggleHTTP() {
+        http.toggle()
+        settings.set(http, forKey: "http")
         restart()
     }
-    @objc private func changePort() {
+    @objc func changePort() {
         let dialog = NSAlert()
         dialog.messageText = "Local HTTP port"
         dialog.informativeText = "Choose a port from 1024 to 65535. Changing it restarts the server."
@@ -245,6 +286,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         guard dialog.runModal() == .alertFirstButtonReturn, let value = Int(field.stringValue),
               (1024...65535).contains(value) else { return }
+        port = value
         settings.set(value, forKey: "port")
         restart()
     }
@@ -253,14 +295,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+    var appPath: String { root.deletingLastPathComponent().path }
     private var command: String {
         let path = root.appendingPathComponent("MacOS/mysterium").path
         return String(decoding: try! JSONEncoder().encode(path), as: UTF8.self).replacingOccurrences(of: "\\/", with: "/")
     }
-    @objc private func codex() { copy("[mcp_servers.mysterium]\ncommand = \(command)\n") }
-    @objc private func claude() { copy("{\"mcpServers\":{\"mysterium\":{\"command\":\(command),\"args\":[]}}}") }
-    @objc private func copyURL() { copy("http://127.0.0.1:\(port)/mcp") }
-    @objc private func copyToken() {
+    @objc func codex() { copy("[mcp_servers.mysterium]\ncommand = \(command)\n") }
+    @objc func claude() { copy("{\"mcpServers\":{\"mysterium\":{\"command\":\(command),\"args\":[]}}}") }
+    @objc func copyURL() { copy("http://127.0.0.1:\(port)/mcp") }
+    @objc func copyToken() {
         do {
             copy(try Keychain.secret("http-token"))
             let revision = NSPasteboard.general.changeCount
@@ -270,7 +313,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         catch { _ = alert("Token unavailable", "Check Keychain access.") }
     }
-    @objc private func rotate() {
+    @objc func rotate() {
         if alert("Replace the HTTP token?", "The server will restart. Update your HTTP clients with the new token.", confirm: "Replace") {
             do { _ = try Keychain.secret("http-token", rotate: true); restart() }
             catch { _ = alert("Couldn’t rotate token", "Check Keychain access.") }

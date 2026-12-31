@@ -1,0 +1,143 @@
+import SwiftUI
+
+struct Dashboard: View {
+    @ObservedObject var companion: Companion
+    let welcome: Bool
+    @State private var copied = ""
+
+    private var signInHint: String {
+        if companion.signing {
+            return "Complete sign-in in the browser. Keep it open and choose Finish Sign-In here within five minutes."
+        }
+        if companion.session == "Session saved" || companion.session == "Session verified" {
+            return "Your session is stored on this Mac. Open Settings to verify or forget the session."
+        }
+        return "Complete the login in your browser. Keep it open, then return here and choose Finish Sign-In."
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 84, height: 84).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(welcome ? "Welcome to Mysterium" : "Mysterium")
+                        .font(.custom("Baskerville-SemiBold", size: 29))
+                        .foregroundStyle(Color(red: 1, green: 0.94, blue: 0.76))
+                    Text("Connect your AI client to your D&D Beyond library.")
+                        .foregroundStyle(.white)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .background(LinearGradient(colors: [Color(red: 0.10, green: 0.07, blue: 0.21),
+                                                Color(red: 0.29, green: 0.16, blue: 0.50)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+
+            VStack(alignment: .leading, spacing: 18) {
+                section("1", "Sign in to D&D Beyond") {
+                    Text(signInHint).foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Button(companion.signing ? "Finish Sign-In" : "Sign In…", action: companion.login)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!companion.running || (companion.busy && !companion.signing))
+                        if companion.running && !companion.signing {
+                            Text(companion.session).font(.callout)
+                        }
+                    }
+                }
+                Divider()
+                section("2", "Connect your AI client") {
+                    Text("Copy the stdio configuration into your client’s MCP settings, then restart the client.")
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        copyButton("Codex / ChatGPT", companion.codex)
+                        copyButton("Claude Desktop", companion.claude)
+                    }
+                    Toggle("Streamable HTTP on this Mac", isOn: Binding(
+                        get: { companion.http }, set: { _ in companion.toggleHTTP() }))
+                        .disabled(companion.busy).help("Changing this setting restarts the server.")
+                    if companion.http {
+                        HStack {
+                            Text("127.0.0.1:\(companion.port)/mcp").font(.system(.callout, design: .monospaced))
+                            Button("Copy URL", action: companion.copyURL)
+                            Button("Copy Token", action: companion.copyToken)
+                        }
+                    }
+                }
+                Divider()
+                HStack {
+                    Circle().fill(companion.running ? Color.green : Color.orange).frame(width: 8, height: 8)
+                    Text(companion.state).fontWeight(.medium)
+                    if companion.running {
+                        Text("·  \(companion.clients) \(companion.clients == 1 ? "client" : "clients")  ·  Browser \(companion.active ? "active" : "idle")")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    settings
+                }
+                .help(companion.appPath)
+                HStack {
+                    Label("Closing this window keeps Mysterium in the menu bar.", systemImage: "menubar.rectangle")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Done") { companion.window?.close() }.keyboardShortcut("w")
+                }
+            }
+            .padding(24)
+        }
+        .frame(width: 536)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func section<Content: View>(_ number: String, _ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(number).font(.headline).frame(width: 23, height: 23)
+                .background(Color.purple.opacity(0.16), in: Circle()).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 9) {
+                Text(title).font(.title3.bold())
+                content()
+            }
+        }
+    }
+
+    private func copyButton(_ name: String, _ action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            copied = name
+        } label: {
+            Label(copied == name ? "Copied \(name)" : name, systemImage: copied == name ? "checkmark" : "doc.on.doc")
+        }
+        .help("Copy \(name) configuration")
+        .task(id: copied) {
+            guard copied == name else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copied = "" }
+        }
+    }
+
+    private var settings: some View {
+        Menu {
+            if companion.running {
+                Button("Verify Session", action: companion.verify).disabled(companion.busy)
+                Button("Forget Session…", action: companion.forget).disabled(companion.busy)
+            }
+            if companion.http {
+                Button("Change Port…", action: companion.changePort).disabled(companion.busy)
+                Button("Rotate Bearer Token…", action: companion.rotate).disabled(companion.busy)
+            }
+            Divider()
+            Toggle("Show in Dock", isOn: Binding(get: { companion.showInDock }, set: { _ in companion.toggleDock() }))
+            if companion.hasWorker {
+                Button("Stop Server", action: companion.stop)
+            } else {
+                Button("Start Server", action: companion.start)
+            }
+            Button("Quit Mysterium", action: companion.quit).keyboardShortcut("q")
+        } label: {
+            Label("Settings", systemImage: "gearshape")
+        }
+        .fixedSize()
+    }
+}

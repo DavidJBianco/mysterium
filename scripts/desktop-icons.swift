@@ -118,7 +118,7 @@ func installer(scale: Int, preview: Bool = false) throws {
               color: .white, top: 75)
         label("Eject the disk image, then open Mysterium from Applications.",
               font: .systemFont(ofSize: 15, weight: .medium), color: ink, top: 349)
-        label("Choose Sign In to D&D Beyond from the book icon in the menu bar.",
+        label("Sign in from the welcome window or the book icon in the menu bar.",
               font: .systemFont(ofSize: 14), color: ink, top: 374)
         if preview {
             icon(NSRect(x: 110, y: 140, width: 112, height: 112), installer: false)

@@ -5,9 +5,11 @@ The app includes its own Node runtime, Playwright and matching Chromium.
 Docker and a separate browser installation are unnecessary.
 
 The amethyst die above an open book identifies the app. The disk image
-adds a gold download badge. Mysterium starts in the menu bar. Choose
-**Show in Dock** to keep the full-color icon in the Dock while the app
-runs. Clicking it reopens the menu.
+adds a gold download badge. Mysterium opens a welcome window the first
+time you run this version. Later launches start quietly in the menu bar.
+Choose **Open Mysterium…** from the book icon to manage connections.
+**Show in Dock** adds a Dock icon while the app runs. Clicking it brings
+the window forward.
 
 ## Install or update
 
@@ -23,14 +25,22 @@ if you move the app after setup.
 
 ## First launch
 
-1. Open **Mysterium** from Applications. Look for the book in the menu bar.
-2. Choose **Sign In to D&D Beyond** from the book icon in the menu bar.
-   Complete the normal login in the temporary browser window. Keep it open.
+1. Open **Mysterium** from Applications. The welcome window shows the
+   server status and the steps for connecting a client.
+2. Choose **Sign In…** and confirm **Open Browser**. Complete the normal
+   login in the temporary browser window. Keep it open.
 3. Within five minutes choose **Finish Sign-In**. The helper closes the
    temporary browser and checks the login. Mysterium checks that Playwright
    can restore it before replacing a previous session.
 4. Choose a connection below and restart your AI client. Keep the menu bar
-   app running. Try asking which sourcebooks you can access.
+   app running. Choose **Done** to close the window. Try asking your AI
+   client which sourcebooks you can access.
+
+Opening Mysterium again brings the management window forward. Only one
+copy runs per macOS user, even if you open a separate development build.
+The first copy owns the server until you choose **Quit Mysterium**.
+**Stop Server** leaves the menu and window available. Quit before switching
+between builds. Hover over the status row to check the running app’s path.
 
 **Session saved** means a locally valid session is present. **Verify Session**
 performs a read-only visit to D&D Beyond and reports the result. If it fails,
@@ -39,7 +49,7 @@ cookie, session file or HTTP token to a chat assistant.
 
 ## Connect an AI client
 
-**stdio** works without a network listener. Use the menu to copy the
+**stdio** works without a network listener. Use the window or menu to copy the
 Codex / ChatGPT or Claude Desktop configuration for the current app path.
 Merge the Mysterium entry into your client's settings, preserving other
 servers. Replace an existing Docker entry for Mysterium if necessary. For
@@ -50,7 +60,7 @@ the path if you moved the app.
 /Applications/Mysterium.app/Contents/MacOS/mysterium
 ```
 
-**Streamable HTTP** is off by default. Enable it from the menu, then use
+**Streamable HTTP** is off by default. Enable it from the window or menu, then use
 **Copy HTTP URL** and **Copy Bearer Token**. The default address is
 `http://127.0.0.1:47831/mcp`. Configure your client's bearer token field or
 its `Authorization` header using the Bearer scheme. The token is sensitive.
@@ -130,7 +140,10 @@ first build. Set `MYSTERIUM_NODE_ARCHIVE` to a cached copy of
 already installed. Build products stay under the ignored `bin/` directory.
 Do not distribute this development image as a signed release.
 
-The native smoke check substitutes a test key and a temporary home. It
+The native smoke check uses a test key, isolated preferences and a temporary
+home. It checks welcome and quiet launches, reopening from a separate copy,
+and the single-instance lock while the server is stopped. It renders the
+welcome view at `bin/artwork/Mysterium-welcome.png`. It
 does not access real Keychain entries or exercise interactive login.
 See [live testing](LIVE_TESTING.md#desktop-preview-suite) for separate
 opt-in account verification. Before distributing the preview, verify real
