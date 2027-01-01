@@ -29,7 +29,16 @@ jobs:
           fi
 
   ci:
-    name: Type Check, Lint, Build & Offline Tests
+    # Preserve the existing required check name on Node 22.
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: 22
+            check: Type Check, Lint, Build & Offline Tests
+          - node: 24
+            check: Offline Tests (Node 24)
     # Playwright 1.58 cannot install Chromium dependencies on Ubuntu 26.04.
     runs-on: ubuntu-24.04
 
@@ -38,7 +47,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
 
       - name: Install locked dependencies
@@ -52,6 +61,17 @@ jobs:
 
       - name: Verify generated output is current
         run: git diff --exit-code -- dist/
+
+  minimum-node:
+    name: Minimum Node compatibility
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Cold install with strict engine checks, build and exercise desktop protocols
+        run: make test-clean-install
 
   audit:
     name: Security Audit
@@ -69,8 +89,16 @@ jobs:
         run: make audit
 
   desktop:
-    name: macOS Installer & App Smoke Test
-    runs-on: macos-15
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            check: macOS Installer & App Smoke Test
+          - os: macos-26
+            check: macOS 26 Installer & App Smoke Test
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6

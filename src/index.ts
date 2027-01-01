@@ -1,5 +1,6 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { ClientCapabilitiesSchema } from "@modelcontextprotocol/core";
+import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import {
   getUiCapability,
   registerAppResource,
@@ -66,6 +67,8 @@ export interface BrowserScope {
 }
 
 export interface ServerOptions {
+  signal?: AbortSignal;
+  characterPdfStore?: CharacterPdfStore;
   characterPdfDependencies?: CharacterPdfDependencies;
   characterPortraitDependencies?: CharacterPortraitDependencies;
 }
@@ -75,11 +78,11 @@ const characterPdfViewerPath = new URL("../dist/apps/character-pdf-viewer.html",
 const STAT_BLOCK_RESOURCE_URI = "ui://mysterium/stat-block-viewer.html";
 const statBlockViewerPath = new URL("../dist/apps/stat-block-viewer.html", import.meta.url);
 
-const statBlockInputSchema = {
+const statBlockInputSchema = z.object({
   query: z.string().min(1).optional().describe("Creature name to resolve through D&D Beyond's monster catalog."),
   creature_id: z.string().regex(/^\d+$/).optional().describe("Exact numeric creature ID returned by a previous candidate result."),
   legacy: z.enum(["include", "exclude", "only"]).optional().describe("How to treat D&D Beyond's per-entry Legacy badge. Defaults to include while preferring a sole non-Legacy exact match."),
-};
+});
 
 function statBlockRequest(query?: string, creatureId?: string, legacy?: "include" | "exclude" | "only"): StatBlockRequest {
   return { query, creatureId, legacy };
@@ -89,11 +92,17 @@ export function createServer(
   provider: BrowserContextProvider | BrowserScope | BrowserExecutor = getSharedContext,
   options: ServerOptions = {}
 ) {
-  const withBrowser = <K extends Operation>(name: K, ...args: Arguments<K>): Result<K> => {
+  const dispatch = <K extends Operation>(name: K, ...args: Arguments<K>): Result<K> => {
     if (typeof provider !== "function" && "execute" in provider) return provider.execute(name, args);
     const run = (context: BrowserContext) => perform(context, name, args);
     return typeof provider === "function" ? provider().then(run) : provider.run(run);
   };
+  async function withBrowser<K extends Operation>(name: K, ...args: Arguments<K>): Result<K> {
+    options.signal?.throwIfAborted();
+    const result = await dispatch(name, ...args);
+    options.signal?.throwIfAborted();
+    return result;
+  }
   const authentication = typeof provider === "function"
     ? "The standalone development server reads an existing Playwright session. Configure MYSTERIUM_SESSION_PATH outside the client conversation. Never ask for session contents."
     : "Sign in using the Mysterium menu bar app. Each client has its own page. After browser idle shutdown, reopen a page by URL before continuing.";
@@ -103,14 +112,23 @@ export function createServer(
   }, {
     instructions: authentication + " Use mysterium_search for corpus results and sourcebook discovery. Global search results include bounded snippets, rendered Legacy status, source attribution, and direct sourcebook locations when D&D Beyond exposes them; use book_slug to restrict global results to one accessible book, legacy to select current or Legacy content, and nextCursor to continue bounded results. A unique final slug segment resolves to its canonical accessible book slug. Library, character-summary, and campaign-summary discovery use short-lived in-memory metadata caches; pass refresh: true when current account changes must be fetched. Use mysterium_get_stat_block for model-facing JSON and Markdown for a cataloged monster or NPC; use mysterium_view_stat_block only when an MCP App presentation is useful. Legacy filtering follows D&D Beyond's rendered badge and is separate from edition labels. Use mysterium_list_campaigns to filter normalized campaign summaries before mysterium_get_campaign; private notes default to requested but remain permission-gated, while sensitive invite and administration links require explicit opt-ins. A sourcebook result is safe to pass to mysterium_read_book only when access is 'accessible' and bookSlug is non-null; unavailable results may link to the store. Use mysterium_list_library to list accessible sourcebooks. Use mysterium_read_book in outline mode to retrieve a book's table of contents or a chapter's heading index, then use content mode for bounded chapter or section text. Continue sourcebook content using nextCursor until done is true. Use mysterium_read_page with url to navigate and read generic bounded page text, then continue its nextCursor with the same tool while the shared page remains unchanged. Use mysterium_capture_page only for an explicit visual inspection request because authenticated screenshots may contain private or copyrighted content. Sourcebook responses include image metadata, not image bytes.",
   });
-  const characterPdfStore = new CharacterPdfStore(options.characterPdfDependencies);
+  function viewerCapability(ctx: ServerContext) {
+    // Modern clients declare capabilities per request, legacy clients at initialization.
+    const envelope = ctx.mcpReq.envelope;
+    const key = "io.modelcontextprotocol/clientCapabilities";
+    const capabilities = server.server.getClientCapabilities() ?? (envelope && key in envelope
+      ? ClientCapabilitiesSchema.safeParse(envelope[key]).data
+      : undefined);
+    return getUiCapability(capabilities);
+  }
+  const characterPdfStore = options.characterPdfStore ?? new CharacterPdfStore(options.characterPdfDependencies);
 
 // ─── mysterium_list_characters ──────────────────────────────────────────────────────
 server.registerTool(
   "mysterium_list_characters",
   {
     description: "List cached, normalized D&D Beyond character summaries with composable filters, deterministic sorting, and optional refresh.",
-    inputSchema: {
+    inputSchema: z.object({
       names: z.array(z.string().min(1).max(100)).max(25).optional().describe("Character-name substrings. Values use OR and matching is case-insensitive."),
       classes: z.array(z.string().min(1).max(100)).max(25).optional().describe("Exact normalized class components. Values use OR and multiclass descriptions are split into components."),
       species: z.array(z.string().min(1).max(100)).max(25).optional().describe("Exact normalized species or race names. Values use OR."),
@@ -121,7 +139,7 @@ server.registerTool(
       sort_by: z.enum(["created", "name", "level", "modified"]).optional().describe("Sort field. Defaults to name."),
       sort_direction: z.enum(["asc", "desc"]).optional().describe("Sort direction. Defaults to ascending."),
       refresh: z.boolean().optional().describe("Fetch current character summaries and replace the five-minute in-memory metadata cache before filtering."),
-    },
+    }),
     outputSchema: characterListEnvelopeSchema,
     annotations: {
       readOnlyHint: true,
@@ -158,9 +176,9 @@ server.registerTool(
   "mysterium_get_character",
   {
     description: "Fetch complete character data from D&D Beyond in a stable envelope with a normalized nullable portrait URL.",
-    inputSchema: {
+    inputSchema: z.object({
       character_id: z.string().regex(/^\d+$/).describe("The numeric D&D Beyond character ID from the character URL."),
-    },
+    }),
     outputSchema: characterDetailSchema,
     annotations: {
       readOnlyHint: true,
@@ -184,9 +202,9 @@ server.registerTool(
   "mysterium_get_character_portrait",
   {
     description: "Fetch an owned D&D Beyond character's configured portrait as validated, display-ready MCP image content.",
-    inputSchema: {
+    inputSchema: z.object({
       character_id: z.string().regex(/^\d+$/).describe("The numeric D&D Beyond character ID from the character URL."),
-    },
+    }),
     outputSchema: characterPortraitMetadataSchema,
     annotations: {
       readOnlyHint: true,
@@ -223,9 +241,9 @@ registerAppTool(
   {
     title: "Export Character Sheet PDF",
     description: "Export an owned D&D Beyond character sheet through the rendered Manage → Export to PDF workflow and display it in a read-only PDF viewer.",
-    inputSchema: {
+    inputSchema: z.object({
       character_id: z.string().regex(/^\d+$/).describe("The D&D Beyond character ID"),
-    },
+    }),
     outputSchema: z.object({
       url: z.string(),
       title: z.string(),
@@ -243,8 +261,8 @@ registerAppTool(
     },
     _meta: { ui: { resourceUri: CHARACTER_PDF_RESOURCE_URI } },
   },
-  async ({ character_id }) => {
-    const uiCapability = getUiCapability(server.server.getClientCapabilities());
+  async ({ character_id }, ctx) => {
+    const uiCapability = viewerCapability(ctx);
     if (!uiCapability?.mimeTypes?.includes(RESOURCE_MIME_TYPE)) {
       return {
         content: [{ type: "text", text: "This client does not advertise MCP Apps PDF viewing support; no D&D Beyond request was made." }],
@@ -286,11 +304,11 @@ registerAppTool(
   {
     title: "Read Character PDF Bytes",
     description: "Read a bounded byte range for the character PDF viewer. The model should not call this tool directly.",
-    inputSchema: {
+    inputSchema: z.object({
       url: z.string(),
       offset: z.number().int().min(0).default(0),
       byteCount: z.number().int().min(1).max(PDF_CHUNK_BYTES).default(PDF_CHUNK_BYTES),
-    },
+    }),
     outputSchema: z.object({
       url: z.string(),
       bytes: z.string(),
@@ -381,7 +399,7 @@ registerAppTool(
     },
     _meta: { ui: { resourceUri: STAT_BLOCK_RESOURCE_URI } },
   },
-  async ({ query, creature_id, legacy }) => {
+  async ({ query, creature_id, legacy }, ctx) => {
     const request = statBlockRequest(query, creature_id, legacy);
     try {
       validateStatBlockRequest(request);
@@ -389,7 +407,7 @@ registerAppTool(
       const msg = err instanceof Error ? err.message : "Invalid stat block request.";
       return { content: [{ type: "text", text: `Failed to view stat block: ${msg}` }], isError: true };
     }
-    const uiCapability = getUiCapability(server.server.getClientCapabilities());
+    const uiCapability = viewerCapability(ctx);
     if (!uiCapability?.mimeTypes?.includes(RESOURCE_MIME_TYPE)) {
       return {
         content: [{ type: "text", text: "This client does not advertise MCP Apps stat-block viewing support; no D&D Beyond request was made. Use mysterium_get_stat_block for JSON instead." }],
@@ -425,10 +443,10 @@ registerAppTool(
   {
     title: "Read Stat Block for Viewer",
     description: "Retrieve one rendered stat block for the Mysterium viewer. The model should not call this tool directly.",
-    inputSchema: {
+    inputSchema: z.object({
       creature_id: z.string().regex(/^\d+$/),
       creature_url: z.string().url().optional(),
-    },
+    }),
     outputSchema: statBlockSchema,
     annotations: {
       readOnlyHint: true,
@@ -472,12 +490,12 @@ server.registerTool(
   "mysterium_get_campaign",
   {
     description: "Retrieve normalized, permission-aware D&D Beyond campaign metadata, participants, notes, and explicitly requested safe links.",
-    inputSchema: {
+    inputSchema: z.object({
       campaign_id: z.string().regex(/^\d+$/).describe("The numeric D&D Beyond campaign ID."),
       include_private_notes: z.boolean().optional().describe("Include visible private DM notes. Defaults to true; unavailable notes never reveal whether hidden content exists."),
       include_invite_link: z.boolean().optional().describe("Include a visible, validated campaign invite link. Defaults to false because the URL is sensitive."),
       include_administration_links: z.boolean().optional().describe("Include visible, validated navigation-only campaign administration links. Defaults to false; destructive actions are always excluded."),
-    },
+    }),
     outputSchema: campaignDetailEnvelopeSchema,
     annotations: {
       readOnlyHint: true,
@@ -505,7 +523,7 @@ server.registerTool(
   "mysterium_list_campaigns",
   {
     description: "List cached, normalized D&D Beyond campaign summaries with composable filters, deterministic sorting, and optional refresh.",
-    inputSchema: {
+    inputSchema: z.object({
       names: z.array(z.string().min(1).max(100)).max(25).optional().describe("Campaign-name substrings. Values use OR and matching is case-insensitive."),
       campaign_ids: z.array(z.string().regex(/^\d+$/)).max(25).optional().describe("Exact numeric campaign IDs. Values use OR."),
       roles: z.array(z.enum(["dungeon_master", "player", "unknown"])).max(3).optional().describe("Exact normalized viewer roles. Values use OR."),
@@ -517,7 +535,7 @@ server.registerTool(
       sort_by: z.enum(["name", "role", "created", "players", "content_sharing"]).optional().describe("Sort field. Defaults to name."),
       sort_direction: z.enum(["asc", "desc"]).optional().describe("Sort direction. Defaults to ascending."),
       refresh: z.boolean().optional().describe("Fetch current campaign summaries and replace the five-minute in-memory metadata cache before filtering."),
-    },
+    }),
     outputSchema: campaignListEnvelopeSchema,
     annotations: {
       readOnlyHint: true,
@@ -555,13 +573,13 @@ server.registerTool(
   "mysterium_read_page",
   {
     description: "Navigate to and read a canonical D&D Beyond page, read the current shared page, or continue bounded rendered text with an opaque cursor.",
-    inputSchema: {
+    inputSchema: z.object({
       url: z.url().optional().describe("Optional canonical HTTPS D&D Beyond URL. Omit it to read or continue the unchanged current page."),
       cursor: z.string().min(1).optional()
         .describe("Opaque nextCursor returned by mysterium_read_page. Cannot be combined with url and remains valid only while the shared page is unchanged."),
       max_chars: z.number().int().positive().max(SERVER_PAGE_MAX_CHARS).optional()
         .describe(`Maximum Unicode characters in the returned text chunk. Defaults to 8000 and cannot exceed ${SERVER_PAGE_MAX_CHARS}.`),
-    },
+    }),
     outputSchema: pageContentEnvelopeSchema,
     annotations: {
       readOnlyHint: true,
@@ -586,11 +604,11 @@ server.registerTool(
   "mysterium_capture_page",
   {
     description: "Capture the current authenticated D&D Beyond viewport or one uniquely matched visible element as bounded MCP PNG image content. Screenshots may contain private account content.",
-    inputSchema: {
+    inputSchema: z.object({
       scope: z.enum(["viewport", "element"]).optional().describe("Capture the visible viewport by default, or one visible element."),
       selector: z.string().min(1).max(MAX_SCREENSHOT_SELECTOR_CHARS).optional()
         .describe("CSS selector required for element capture and invalid for viewport capture; it must match exactly one visible element."),
-    },
+    }),
     outputSchema: pageScreenshotMetadataSchema,
     annotations: {
       readOnlyHint: true,
@@ -623,7 +641,7 @@ server.registerTool(
   "mysterium_search",
   {
     description: "Search D&D Beyond indexes and global rendered results with normalized snippets, sourcebook locations, source attribution, Legacy filtering, and bounded cursor pagination. An optional exact or uniquely matching final slug segment filters global results to one accessible sourcebook.",
-    inputSchema: {
+    inputSchema: z.object({
       query: z.string().min(1).max(200).describe("The D&D Beyond search query (for example, 'opportunity attack')."),
       category: z
         .enum(["spells", "monsters", "items", "races", "classes", "feats", "sourcebooks", "all"])
@@ -645,7 +663,7 @@ server.registerTool(
       limit: z.number().int().positive().max(50).optional().describe("Maximum results per response. Defaults to 20 and cannot exceed 50."),
       cursor: z.string().min(1).optional().describe("Opaque nextCursor from the preceding identical search. Reuse the same query, category, source_scope, book_slug, legacy, and limit."),
       refresh: z.boolean().optional().describe("With book_slug, refresh the one-hour accessible-library metadata cache before resolving the book. Search results are never cached."),
-    },
+    }),
     outputSchema: searchEnvelopeSchema,
   },
   async ({ query, category, source_scope, book_slug, legacy, limit, cursor, refresh }) => {
@@ -666,9 +684,9 @@ server.registerTool(
   "mysterium_list_library",
   {
     description: "List cached sourcebooks you own or can access through sharing in your D&D Beyond library, including canonical slugs and optional refresh.",
-    inputSchema: {
+    inputSchema: z.object({
       refresh: z.boolean().optional().describe("Fetch the current accessible library and replace the one-hour in-memory metadata cache."),
-    },
+    }),
     outputSchema: libraryEnvelopeSchema,
   },
   async ({ refresh }) => {
@@ -687,7 +705,7 @@ server.registerTool(
   "mysterium_read_book",
   {
     description: "Discover an accessible D&D Beyond sourcebook's table of contents or chapter headings, or read bounded chapter or section Markdown with cursor pagination. Returns a JSON envelope with nextCursor and done.",
-    inputSchema: {
+    inputSchema: z.object({
       book_slug: z
         .string()
         .regex(/^(?!\/)(?!.*(?:^|\/)\.\.?(?:\/|$))[a-zA-Z0-9][a-zA-Z0-9/_-]*$/)
@@ -718,7 +736,7 @@ server.registerTool(
         .max(SERVER_MAX_CHARS)
         .optional()
         .describe(`Maximum Markdown characters in a content chunk. Defaults to 10000 and cannot exceed ${SERVER_MAX_CHARS}.`),
-    },
+    }),
     outputSchema: readBookResultSchema,
   },
   async ({ book_slug, chapter_slug, mode, section, cursor, max_chars }) => {
@@ -746,16 +764,9 @@ server.registerTool(
 
 // ─── Start server ─────────────────────────────────────────────────────────────
 async function main() {
-  const server = createServer();
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  serveStdio(() => createServer());
   let closing: Promise<void> | undefined;
   const cleanup = () => (closing ??= closeBrowser());
-  const serverOnClose = transport.onclose;
-  transport.onclose = () => {
-    serverOnClose?.();
-    void cleanup();
-  };
   const terminate = () => {
     void cleanup().finally(() => process.exit(0));
   };

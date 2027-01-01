@@ -7,7 +7,8 @@ import { MAX_SESSION_BYTES, validateStorageState } from "../session-state.js";
 export type SavedSession = Exclude<BrowserContextOptions["storageState"], string | undefined>;
 export interface SessionStore {
   load(): Promise<SavedSession>;
-  save(bytes: Buffer): Promise<void>;
+  seal(bytes: Buffer): Buffer;
+  commit(sealed: Buffer): Promise<void>;
   forget(): Promise<void>;
 }
 
@@ -24,24 +25,31 @@ export async function privateDirectory(directory: string) {
 export function sessionStore(directory: string, key: Buffer): SessionStore {
   if (key.length !== 32) throw new Error("Invalid companion key.");
   const file = join(directory, "session.v1.enc");
+  function open(data: Buffer) {
+    const decipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+    decipher.setAuthTag(data.subarray(12, 28));
+    const bytes = Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]);
+    return validateStorageState(bytes) as unknown as SavedSession;
+  }
   return {
     async load() {
       const info = await lstat(file);
       if (!info.isFile() || info.size > MAX_SESSION_BYTES + 28) throw new Error("Invalid session.");
-      const data = await readFile(file);
-      const decipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
-      decipher.setAuthTag(data.subarray(12, 28));
-      const bytes = Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]);
-      return validateStorageState(bytes) as unknown as SavedSession;
+      return open(await readFile(file));
     },
-    async save(bytes) {
+    seal(bytes) {
       validateStorageState(bytes);
       const nonce = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", key, nonce);
       const encrypted = Buffer.concat([cipher.update(bytes), cipher.final()]);
+      return Buffer.concat([nonce, cipher.getAuthTag(), encrypted]);
+    },
+    async commit(sealed) {
+      // Authenticate the worker reply before replacing the existing file.
+      open(sealed);
       const candidate = join(directory, randomUUID() + ".enc");
       try {
-        await writeFile(candidate, Buffer.concat([nonce, cipher.getAuthTag(), encrypted]), { flag: "wx", mode: 0o600 });
+        await writeFile(candidate, sealed, { flag: "wx", mode: 0o600 });
         await rename(candidate, file);
       } finally {
         await rm(candidate, { force: true });

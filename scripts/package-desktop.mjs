@@ -1,3 +1,4 @@
+import { stageNode } from "artificium-build";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -29,17 +30,22 @@ try {
     if (await digest(download) !== checksum) throw new Error("Node archive checksum mismatch");
     await rename(download, archive);
   }
-  if (await digest(archive) !== checksum) throw new Error("Node archive checksum mismatch");
-  run("tar", "-xzf", archive, "-C", stage, runtime + "/bin/node", runtime + "/LICENSE");
-  await copyFile(join(stage, runtime, "bin/node"), join(mac, "node"));
-  await copyFile(join(stage, runtime, "LICENSE"), join(resources, "Node-LICENSE"));
-  run("codesign", "--verify", "--strict", join(mac, "node"));
+  const staged = await stageNode({
+    archive, parent: stage, version: "24.24.0", platform: "darwin", arch: "arm64", sha256: checksum,
+    executable: "MacOS/node", license: "Resources/Node-LICENSE",
+  });
+  await copyFile(staged.nodePath, join(mac, "node"));
+  await copyFile(staged.licensePath, join(resources, "Node-LICENSE"));
+  await copyFile("node_modules/artificium-desktop/LICENSE", join(resources, "ArtificiumDesktop-LICENSE"));
   for (const name of ["MysteriumMenu", "mysterium"]) await copyFile("bin/" + name, join(mac, name));
   const metadata = JSON.parse(await readFile("package.json"));
   const lock = JSON.parse(await readFile("package-lock.json"));
   const { version, shortVersion, build } = releaseVersion(metadata, lock);
   const copy = (source, dest, filter) => cp(source, dest, { recursive: true, verbatimSymlinks: true, filter });
-  for (const path of ["package.json", "LICENSE", "third_party"]) await copy(path, join(resources, path));
+  // Ship only the metadata used by the installed runtime.
+  const { name, type, license, macOSBuild } = metadata;
+  await writeFile(join(resources, "package.json"), JSON.stringify({ name, version, macOSBuild, type, license }));
+  for (const path of ["LICENSE", "third_party"]) await copy(path, join(resources, path));
   await copy("dist", join(resources, "dist"), path => !path.endsWith(".map") && !path.endsWith(".d.ts"));
   for (const [path, dependency] of Object.entries(lock.packages)) {
     if (!path || dependency.dev) continue;
