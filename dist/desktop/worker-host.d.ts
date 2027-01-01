@@ -52,6 +52,7 @@ export declare class BrowserWorker {
     private readonly launch;
     private current?;
     private sequence;
+    private outstandingTools;
     constructor(key: string, idleMs: number, notify: (event: string) => void, report: (result: SessionResult) => void, launch?: typeof launchWorker);
     private start;
     private send;
@@ -61,7 +62,7 @@ export declare class BrowserWorker {
         close(): void;
     };
     checkSaved(): Promise<SessionResult>;
-    login(command: string): Promise<unknown>;
+    login(command: string): Promise<Buffer>;
     finish(): void;
     setIdleMs(idleMs: number): void;
     close(): void;

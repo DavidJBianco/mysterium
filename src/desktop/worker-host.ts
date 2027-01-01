@@ -37,6 +37,7 @@ function launchWorker() {
 export class BrowserWorker {
   private current?: Worker;
   private sequence = 0;
+  private outstandingTools = 0;
 
   constructor(
     private readonly key: string,
@@ -110,7 +111,14 @@ export class BrowserWorker {
     return {
       execute: <K extends Operation>(name: K, args: Arguments<K>) => {
         if (closed) return Promise.reject(new Error("Client disconnected."));
-        return this.request({ kind: "tool", client, name, args }) as Result<K>;
+        // MCP cancellation can free a transport slot before Playwright finishes.
+        // Count queued and active tool jobs until the worker replies or retires.
+        if (this.outstandingTools >= 64) {
+          return Promise.reject(new Error("Browser busy. This request was not started. Try again in a few seconds."));
+        }
+        this.outstandingTools++;
+        return this.request({ kind: "tool", client, name, args })
+          .finally(() => { this.outstandingTools--; }) as Result<K>;
       },
       close: () => {
         closed = true;
@@ -120,7 +128,7 @@ export class BrowserWorker {
   }
 
   checkSaved() { return this.request({ kind: "verify" }) as Promise<SessionResult>; }
-  login(command: string) { return this.request({ kind: "login", command }); }
+  login(command: string) { return this.request({ kind: "login", command }) as Promise<Buffer>; }
   finish() { if (this.current) this.send(this.current, { kind: "finish" }); }
 
   setIdleMs(idleMs: number) {

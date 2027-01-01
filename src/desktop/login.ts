@@ -9,7 +9,7 @@ import type { SavedSession, SessionStore } from "./vault.js";
 export async function acceptLogin(store: SessionStore, bytes: Buffer, check: (session: SavedSession) => Promise<void>) {
   const state = validateStorageState(bytes) as unknown as SavedSession;
   await check(state);
-  await store.save(bytes);
+  return store.seal(bytes);
 }
 
 async function verify(session: SavedSession) {
@@ -55,5 +55,5 @@ async function capture(command: string, ready: (finish: () => void) => void) {
 
 export async function signIn(store: SessionStore, command: string, ready: (finish: () => void) => void) {
   const bytes = await capture(command, ready);
-  await acceptLogin(store, bytes, verify);
+  return acceptLogin(store, bytes, verify);
 }

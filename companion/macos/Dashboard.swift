@@ -89,11 +89,18 @@ struct Dashboard: View {
                     }
                     Divider()
                     section("2", "Connect your AI client") {
-                        Text("Copy the stdio configuration into your client’s MCP settings, then restart the client.")
+                        Text("Review local stdio settings or copy a configuration to merge manually.")
                             .foregroundStyle(.secondary)
                         HStack {
                             copyButton("Codex / ChatGPT", companion.codex)
                             copyButton("Claude Desktop", companion.claude)
+                            Menu("Set Up…") {
+                                ForEach(ClientTarget.allCases, id: \.self) { client in
+                                    Button(client.title + "…") { companion.reviewClient(client) }
+                                }
+                            }
+                            .fixedSize()
+                            .disabled(companion.reviewingClient)
                         }
                         Toggle("Streamable HTTP on this Mac", isOn: Binding(
                             get: { companion.http }, set: { _ in companion.toggleHTTP() }))

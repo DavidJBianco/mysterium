@@ -577,7 +577,7 @@ export declare const searchEnvelopeSchema: z.ZodObject<{
             unavailable: "unavailable";
             unknown: "unknown";
         }>;
-        sources: z.ZodTuple<[], null>;
+        sources: z.ZodArray<z.ZodNever>;
     }, z.core.$strict>, z.ZodObject<{
         name: z.ZodString;
         type: z.ZodString;

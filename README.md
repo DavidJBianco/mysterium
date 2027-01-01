@@ -58,8 +58,10 @@ The app runs in the menu bar. It bundles Node, Playwright and Chromium. On first
 choose **Continue** after reviewing the Keychain explanation. If sign-in is
 required, choose **Sign In…**, complete the login in a temporary Chrome or
 bundled browser profile and select **Finish Sign-In**.
-Copy your local stdio configuration or enable authenticated Streamable HTTP
-on loopback. Closing the window keeps the app running in the menu bar.
+Choose [**Set Up…**](DESKTOP.md#connect-an-ai-client) for Codex, Claude
+Desktop or a Claude Code project. You can also copy the stdio configuration
+or enable authenticated Streamable HTTP on loopback. Closing the window
+keeps the app running in the menu bar.
 Later launches start quietly and [check your saved session](DESKTOP.md#session-checks-and-recovery)
 once in the background. Chromium exits after the check if no client needs it.
 If a tool detects an expired session, sign in again, reconnect your client
@@ -83,6 +85,8 @@ entry into your client settings, preserve the other servers and restart the
 client. Keep Mysterium running. The default stdio command is
 `/Applications/Mysterium.app/Contents/MacOS/mysterium`. See
 [connection options](DESKTOP.md#connect-an-ai-client) for local HTTP.
+Use session-based HTTP or stdio so the client can reuse its private page and
+viewer handles. Reconnect after replacing or removing a desktop login.
 
 If upgrading from a Docker release, replace the old client entry and sign in
 through the app. The app leaves previous volumes untouched. Never copy
@@ -208,11 +212,15 @@ independent MCP image content block when an image is available.
 
 ## Development and verification
 
-Use Node.js 22.12 or newer and Make. Run `make deps` and
+Use Node.js 24 or Node.js 22.13+ on the 22.x line and Make. Run `make deps` and
 `npx playwright install chromium` before running `make test`. The suite
 runs offline and never reads a saved D&D Beyond session. On Apple Silicon,
 `make desktop-dmg` also requires Go and the Xcode command line tools to
 build and verify the [macOS installer](DESKTOP.md#build-and-test).
+Use `make test-compat` for desktop protocols without Chromium or
+`make test-stress` for repeated synthetic load and recovery. The
+[local upgrade and rollback checks](DESKTOP.md#build-and-test) use a
+trusted previous disk image and disposable settings.
 
 For standalone development, `make run` builds the server and viewers and
 starts MCP over stdio. You can also run `make build` once and launch

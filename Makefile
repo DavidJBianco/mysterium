@@ -17,6 +17,11 @@ help:
 		'make test         Run offline host and browser tests' \
 		'make test-core    Alias for make test' \
 		'make test-browser Run only the synthetic browser UI tests' \
+		'make test-compat  Build and exercise desktop protocols without Chromium' \
+		'make test-clean-install  Fetch locked dependencies in a fresh directory and run test-compat' \
+		'make test-stress  Repeat offline worker, transport and slow-reader checks' \
+		'make test-upgrade  Replace a trusted PREVIOUS_DMG with this build in a temporary folder' \
+		'make test-rollback  Test upgrade and restore the trusted PREVIOUS_DMG' \
 		'make test-release Run offline tests and the opt-in desktop live suite' \
 		'make live-test    Run the opt-in, read-only desktop live suite' \
 		'make live-test-host  Run the opt-in host live suite' \
@@ -51,6 +56,24 @@ test-offline: build-server
 test-browser: build-server
 	npm run test:browser:only
 
+.PHONY: test-compat test-clean-install test-stress test-upgrade test-rollback
+
+test-clean-install:
+	sh test/clean-install.sh
+
+test-compat: build-server
+	node --test --test-concurrency=1 test/transport-browser.test.mjs test/client-setup-browser.test.mjs
+
+test-stress: build-server
+	@set -e; for pass in 1 2 3; do \
+		echo "Stress pass $$pass of 3"; \
+		MYSTERIUM_STRESS=1 node --expose-gc --test --test-concurrency=1 \
+			test/desktop-browser.test.mjs test/transport-browser.test.mjs; \
+	done
+
+test-upgrade test-rollback: desktop bin/menu-check
+	node test/desktop/transition.mjs $@
+
 # The live checks use the signed-in candidate without overwriting its bundle.
 test-release: test
 	$(MAKE) live-test-desktop
@@ -81,12 +104,11 @@ desktop: build-server desktop-icons
 	test "$$(uname -s)-$$(uname -m)" = Darwin-arm64
 	mkdir -p bin
 	go -C cmd/mysterium build -trimpath -ldflags "-s -w" -o "$(CURDIR)/bin/mysterium" .
-	swiftc -parse-as-library -target arm64-apple-macosx15.0 -O -module-cache-path "$(CURDIR)/bin/swift-cache" companion/macos/*.swift -o bin/MysteriumMenu
+	sh scripts/build-menu.sh MysteriumMenu
 	node scripts/package-desktop.mjs
 
-bin/menu-check: $(filter-out companion/macos/Keychain.swift,$(wildcard companion/macos/*.swift)) test/desktop/MenuCheck.swift
-	mkdir -p bin
-	swiftc -parse-as-library -D MENU_CHECK -module-cache-path "$(CURDIR)/bin/swift-cache" $^ -o $@
+bin/menu-check: $(DEPS_STAMP) companion/Package.swift scripts/build-menu.sh $(wildcard companion/macos/*.swift) test/desktop/MenuCheck.swift
+	sh scripts/build-menu.sh MenuCheck
 
 desktop-test: desktop bin/menu-check test-desktop-helper
 	bin/menu-check "$(CURDIR)/bin/desktop/Mysterium.app/Contents"
