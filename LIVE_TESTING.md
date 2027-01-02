@@ -15,7 +15,8 @@ stage installs, replaces and launches the packaged app in a disposable
 location. GitHub Actions stops at offline verification.
 
 For authorized live checks, quit all other copies and open the candidate at
-`bin/desktop/Mysterium.app`. Verify the running path in the status row.
+`bin/desktop/Mysterium.app`. Check **Help → Technical details → Running copy**
+to verify the path.
 Sign in through the app. Run `make test-release` to run the host offline
 suite followed by the [read-only checks below](#coverage-and-privacy).
 `make live-test` and `make live-test-desktop` run only the desktop live stage.

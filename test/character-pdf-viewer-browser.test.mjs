@@ -248,6 +248,7 @@ test("the shared PDF shell follows dark, responsive, and host-driven fullscreen 
     params: { theme: "dark", displayMode: "fullscreen" },
   }, "*"));
   await frame.locator("html[data-theme='dark']").waitFor();
+  assert.equal(await frame.locator(".viewer-toolbar").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(43, 41, 50)");
   assert.equal(await frame.locator("#app-shell").getAttribute("class"), "viewer-shell fullscreen");
 
   await page.evaluate(() => document.querySelector("#viewer").contentWindow.postMessage({
@@ -256,6 +257,7 @@ test("the shared PDF shell follows dark, responsive, and host-driven fullscreen 
     params: { theme: "light", displayMode: "inline" },
   }, "*"));
   await frame.locator("html[data-theme='light']").waitFor();
+  assert.equal(await frame.locator(".viewer-toolbar").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
   assert.equal((await frame.locator("#app-shell").getAttribute("class")).includes("fullscreen"), false);
 });
 

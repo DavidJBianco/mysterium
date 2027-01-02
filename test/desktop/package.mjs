@@ -59,6 +59,7 @@ test("the packager rejects a corrupt offline Node archive before staging an appl
   await mkdir(join(scratch, "companion/artwork"), { recursive: true });
   await writeFile(join(scratch, "bin/artwork/Mysterium.icns"), "");
   await writeFile(join(scratch, "companion/artwork/Menu.svg"), "");
+  await writeFile(join(scratch, "companion/artwork/Mysterium.svg"), "");
   const archive = join(scratch, "invalid.tar.gz");
   await writeFile(archive, "bad download");
   assert.throws(() => execFileSync(process.execPath, [resolve("scripts/package-desktop.mjs")], {
@@ -73,6 +74,7 @@ test("the installed app retains the release label and numeric Apple versions", a
   assert.equal(runtime.version, metadata.version);
   assert.equal(runtime.macOSBuild, metadata.macOSBuild);
   assert.doesNotMatch(JSON.stringify(runtime), /file:|[.]tgz/);
+  assert.deepEqual(await readFile(join(cwd, "LICENSE")), await readFile("LICENSE"));
   assert.deepEqual(await readFile(join(cwd, "ArtificiumDesktop-LICENSE")),
     await readFile("node_modules/artificium-desktop/LICENSE"));
   for (const file of ["artificium-server/LICENSE", "artificium-clients/LICENSE",
@@ -111,7 +113,9 @@ test("the app registers its unbadged Dock icon and bundles the menu template", a
   assert.equal(app.toString("ascii", 0, 4), "icns");
   assert.ok(app.equals(await readFile("bin/artwork/Mysterium.icns")));
   assert.ok(!app.equals(await readFile("bin/artwork/Mysterium-installer.icns")));
-  assert.ok((await readFile(join(cwd, "Menu.svg"))).equals(await readFile("companion/artwork/Menu.svg")));
+  for (const file of ["Menu.svg", "Mysterium.svg"]) {
+    assert.ok((await readFile(join(cwd, file))).equals(await readFile(join("companion/artwork", file))));
+  }
 });
 
 test("standalone runtime launches bundled Chromium without an installed browser or session", () => {

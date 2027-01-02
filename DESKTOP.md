@@ -5,11 +5,23 @@ The app includes its own Node runtime, Playwright and matching Chromium.
 No separate runtime or browser installation is necessary.
 
 The amethyst die above an open book identifies the app. The disk image
-adds a gold download badge. Mysterium opens a welcome window the first
-time you run this version. Later launches start quietly in the menu bar
-when Keychain allows access without prompting.
-Choose **Open Mysterium…** from the book icon to manage connections.
-The header shows the full version, including any alpha, beta or release candidate label.
+adds a gold download badge. Mysterium shows the Keychain explanation during
+initial setup. After you choose **Continue**, later launches start quietly
+in the menu bar when Keychain allows access without prompting.
+Choose **Show Mysterium** from the book icon to open Overview. It reports
+the local server, D&D Beyond session and AI client connections separately.
+Zero connections is normal between sessions. This count cannot tell you
+which clients have saved a configuration.
+
+Use the sidebar to open **Overview** (⌘1), **Settings** (⌘2 or ⌘,),
+**AI Clients** (⌘3) or **Help** (⌘4). In a narrow window, the navigation
+menu beside the page title replaces the sidebar. Press Escape on a
+secondary page to return to Overview.
+
+Choose **System Default**, **Light** or **Dark** appearance in Settings.
+Expand **Advanced** for idle timeout and local HTTP. Help covers setup,
+troubleshooting and the running copy. **About Mysterium** in Help and
+the menu bar shows the version, build and bundled license.
 **Show in Dock** adds a Dock icon while the app runs. Clicking it brings
 the window forward.
 
@@ -32,7 +44,7 @@ if you move the app after setup.
    password to protect the encryption key for your session. If you cancel,
    you can retry from this window. If **Session verified** appears after an
    update, you can skip to step 4.
-2. Choose **Sign In…**. Mysterium prefers a signed Google Chrome installation
+2. Choose **Sign In to D&D Beyond…**. Mysterium prefers a signed Google Chrome installation
    in Applications or your home Applications folder. Choose **Open Chrome**,
    or **Use Bundled Browser** to use Chrome for Testing. When a suitable
    Chrome installation is unavailable, **Open Browser** uses the bundled
@@ -43,7 +55,7 @@ if you move the app after setup.
    the temporary browser and checks the login. Bundled Playwright verifies
    it before replacing a previous session.
 4. Choose a connection below and restart your AI client. Keep the menu bar
-   app running. Choose **Done** to close the window. Try asking your AI
+   app running. Close the window with ⌘W. Try asking your AI
    client which sourcebooks you can access.
 
 Both sign-in options use a fresh temporary profile, separate from your
@@ -56,8 +68,11 @@ the bundled browser.
 Opening Mysterium again brings the management window forward. Only one
 copy runs per macOS user, even if you open a separate development build.
 The first copy owns the server until you choose **Quit Mysterium**.
-**Stop Server** leaves the menu and window available. Quit before switching
-between builds. Hover over the status row to check the running app’s path.
+Choose **Stop Server** and confirm to disconnect AI clients and close their
+browsers. The menu, window and saved sign-in remain available. Choose
+**Start Server** to resume. Quit before switching
+between builds. Check **Help → Technical details → Running copy** for the app path.
+Finish the account step before stopping the server or changing HTTP settings.
 
 ## Session checks and recovery
 
@@ -67,14 +82,14 @@ read-only visit to D&D Beyond in headless Chromium. The check closes its
 own browser context immediately. Chromium and the Playwright worker exit
 if no client needs them. Changing HTTP settings or reopening the window
 won't repeat the check.
-Choose **Settings → Verify Session** to check again at any time.
+Choose **Overview → Verify Session** to check again at any time.
 
 | Status | What to do |
 | --- | --- |
 | Checking session… | Wait for the result. |
 | Session verified | Use your AI client. Choose **Sign Out…** to remove the local login. |
-| Unable to verify | Check your connection and choose **Retry**. The saved session is intact. |
-| Session expired or Sign-in required | Choose **Sign In…**, finish signing in, then reconnect your AI client. |
+| Unable to verify | Check your connection and choose **Retry Verification**. The saved session is intact. |
+| Session expired or Sign-in required | Choose **Sign In to D&D Beyond…**, finish signing in, then reconnect your AI client. |
 
 Mysterium doesn't poll D&D Beyond. If the session expires during use, the
 app updates its status when a tool detects the failure. The tool returns
@@ -87,12 +102,23 @@ password, cookie, session file or HTTP token to a chat assistant.
 
 ## Connect an AI client
 
-**stdio** works without a network listener. Choose **Set Up…** in the window
-for Codex or Claude Desktop, or select a specific Claude Code project.
-Review the file, scope and command before adding the `mysterium` entry.
-Claude Code uses the project's `.mcp.json`, which may be shared through
-source control. A different entry requires separate approval to replace.
-Run setup again to remove a matching entry. Restart the client after edits.
+**stdio** works without a network listener. Opening **AI Clients** or
+selecting a client checks its local settings without writing. Select Codex
+for shared ChatGPT desktop settings. For Claude Code, use **Choose Project…**.
+Refresh after editing settings outside Mysterium. The action depends on
+the selected client's current `mysterium` entry.
+
+- **Not configured** — Choose **Configure Automatically…**, check the file,
+  scope and command, then confirm **Configure** to add the entry.
+- **Needs updating** — Choose **Review Changes…** and **Review Replacement…**.
+  Confirm **Replace** only if you want to replace all options under this key.
+- **Configured** — Choose **Review Removal…** and confirm **Remove** to
+  delete only the matching entry.
+
+Cancel leaves the file unchanged. If settings change before review, Mysterium
+updates the status and asks you to check it again. Changes during confirmation
+also block the write. Claude Code uses the project's `.mcp.json`, which may
+be shared through source control. Restart the client after edits.
 
 Before changing an existing file, setup saves a private copy under
 `~/.config/mysterium/desktop/client-backups/`. Backups may contain other
@@ -102,8 +128,9 @@ overwriting newer edits. If a Claude settings file is empty, inspect and
 back it up privately. If you intended to start with an empty configuration,
 save `{}` in that file and run setup again.
 
-For manual setup, use the window or menu to copy the
-Codex / ChatGPT or Claude Desktop configuration for the current app path.
+In **AI Clients → Manual setup**, copy the file path and generated settings
+for the selected client. **Quick Actions** also offers Codex and Claude Desktop
+configurations. Use the test question after restarting your client.
 Merge the Mysterium entry into your client's settings, preserving other
 servers. Replace an existing Docker entry for Mysterium if necessary. For
 other stdio clients use the following command with no arguments, adjusting
@@ -114,8 +141,8 @@ the path if you moved the app.
 ```
 
 **Streamable HTTP** is off by default. Configure it manually. Setup never
-writes your Keychain token into client settings. Enable HTTP from the window or menu, then use
-**Copy HTTP URL** and **Copy Bearer Token**. The default address is
+writes your Keychain token into client settings. Turn on **Allow local HTTP connections** in **Settings → Advanced**, then use
+**Copy URL** and **Copy Token**. The menu also offers these under **Quick Actions**. The default address is
 `http://127.0.0.1:47831/mcp`. Configure your client's bearer token field or
 its `Authorization` header using the Bearer scheme. The token is sensitive.
 The app clears its clipboard copy after one minute if it is still current.
@@ -146,7 +173,7 @@ restarts or you sign in or out.
   write before trying again. Read replies promptly, especially large PDF
   results. A stdio connection closes if its output queue exceeds 64 MiB or
   a write stalls for 30 seconds.
-- Choose **Browser Idle Timeout** in Settings or the menu bar. Options are
+- Choose **Settings → Advanced → Browser Idle Timeout**. Options are
   1, 5, 10 (default), 15, 30 and 60 minutes. Mysterium saves the selection
   on this Mac and applies it immediately to all clients. Shortening the
   timeout can close a page that has already been idle that long.
@@ -173,9 +200,10 @@ restarts or you sign in or out.
 Build on Apple Silicon with Xcode command line tools including SwiftPM,
 Node.js 24 or 22.13+ on the 22.x line, Go and Make. Include development
 dependencies. The npm lock pins all four Artificium packages to
-[GitHub Release assets](https://github.com/DavidJBianco/Artificium/releases/tag/0.1.0).
-SwiftPM builds both menu targets from the locked `artificium-desktop` sources
-in `node_modules`. The bundle includes the native library's MIT license.
+[GitHub Release assets](https://github.com/DavidJBianco/Artificium/releases).
+Both SwiftPM menu targets require the `ArtificiumDesktop` and `ArtificiumUI`
+products from `node_modules/artificium-desktop`. The app bundle includes
+the native library’s MIT license.
 Run `make deps` and install the matching browser with
 `npx playwright install chromium` if it is missing. Then run the desired
 target from the project root. Only the disk image target also needs `uv`.
@@ -244,7 +272,19 @@ The native smoke check uses a test key, isolated preferences and a temporary
 home. It checks welcome and quiet launches, reopening from a separate copy,
 and the single-instance lock while the server is stopped. It renders the
 Keychain explanation and setup view at `bin/artwork/Mysterium-keychain.png`
-and `bin/artwork/Mysterium-welcome.png`. It does not access real Keychain
+and `bin/artwork/Mysterium-welcome.png`. It also exercises appearance
+persistence, keyboard navigation, review and cancellation,
+busy account safeguards, client settings and recovery. Window renders can
+include the app path. Use a disposable install for review. Set
+`MYSTERIUM_TEST_MENU_PREVIEW=1` only when running `bin/menu-check` locally
+to capture the harness’s own menu and windows. Use
+`MYSTERIUM_TEST_AX=1` on an unlocked desktop for the separate interactive
+accessibility checks for Overview, client selection, review, Settings and About.
+These checks press the sidebar, client selector, review and stop controls
+through the test process’s own accessibility tree. They also exercise appearance,
+the local HTTP switch, manual setup copies to a private pasteboard, Help and the license sheet. The normal check exercises
+shortcuts at 848 and 390 points, menu actions, stop confirmation and cancellation. The harness exports path-bearing
+previews only for an opted-in copy under `/private/tmp/`. It does not access real Keychain
 entries or exercise interactive login.
 See [live testing](LIVE_TESTING.md#desktop-release-suite) for separate
 opt-in account verification. Before releasing, verify real

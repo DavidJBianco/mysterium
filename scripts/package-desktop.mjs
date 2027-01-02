@@ -22,7 +22,9 @@ try {
   await mkdir(mac, { recursive: true });
   await mkdir(resources);
   await copyFile("bin/artwork/Mysterium.icns", join(resources, "Mysterium.icns"));
-  await copyFile("companion/artwork/Menu.svg", join(resources, "Menu.svg"));
+  for (const file of ["Menu.svg", "Mysterium.svg"]) {
+    await copyFile(join("companion/artwork", file), join(resources, file));
+  }
   if (!process.env.MYSTERIUM_NODE_ARCHIVE && await digest(archive).catch(() => "") !== checksum) {
     const download = join(stage, "runtime.tar.gz");
     run("curl", "--fail", "--location", "--proto", "=https", "--max-time", "180",

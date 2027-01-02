@@ -25,4 +25,4 @@ build() {
 }
 product="$1"
 build
-cp "$(build --show-bin-path)/$product" "$output"
+mv -f "$(build --show-bin-path)/$product" "$output"

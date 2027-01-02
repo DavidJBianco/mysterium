@@ -41,9 +41,13 @@ test("release metadata keeps prerelease labels out of Apple version fields", () 
 
 test("the repository includes the canonical MIT license terms", async () => {
   const license = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
-  assert.match(license, /^MIT License\n/);
-  assert.match(license, /Copyright \(c\) 2026 ddb-mcp contributors/);
-  assert.match(license, /Copyright \(c\) 2026 DavidJBianco and Mysterium contributors/);
+  assert.deepEqual(license.split("\n", 5), [
+    "MIT License",
+    "",
+    "Copyright (c) 2026 DavidJBianco and Mysterium contributors",
+    "Portions Copyright (c) 2026 ddb-mcp contributors",
+    "",
+  ]);
   assert.match(license, /Permission is hereby granted, free of charge/);
   assert.match(license, /THE SOFTWARE IS PROVIDED "AS IS"/);
   assert.doesNotMatch(license, /<year>|<copyright holders>/);
