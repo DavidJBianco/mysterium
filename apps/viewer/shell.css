@@ -1,12 +1,26 @@
 :root {
   color-scheme: light dark;
   font-family: var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --viewer-error: var(--color-text-danger, #9d2525);
   --viewer-shell: var(--color-background-secondary, #ece9e2);
   --viewer-toolbar: var(--color-background-primary, #fff);
   --viewer-border: var(--color-border-secondary, #c9c5bb);
   --viewer-text: var(--color-text-primary, #211d19);
   --viewer-muted: var(--color-text-secondary, #685f56);
 }
+
+/* A host may provide a theme without supplying any palette variables. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --viewer-shell: var(--color-background-secondary, #1b1921);
+  --viewer-toolbar: var(--color-background-primary, #2b2932);
+  --viewer-border: var(--color-border-secondary, #81798e);
+  --viewer-text: var(--color-text-primary, #f7f5fb);
+  --viewer-muted: var(--color-text-secondary, #cdc7d9);
+  --viewer-error: var(--color-text-danger, #ffaaa6);
+}
+.viewer-shell :is(button, input):focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; min-height: 100%; background: var(--viewer-shell); color: var(--viewer-text); }
@@ -67,7 +81,7 @@ button, input { font: inherit; }
   background: var(--viewer-toolbar);
   text-align: center;
 }
-.viewer-status.error { color: #9d2525; }
+.viewer-status.error { color: var(--viewer-error); }
 .viewer-toast {
   position: fixed;
   right: 16px;
@@ -83,6 +97,9 @@ button, input { font: inherit; }
 
 @media (max-width: 700px) {
   .viewer-title { display: none; }
+  .viewer-toolbar { padding: 8px 4px; }
+  .viewer-controls { gap: 4px; font-size: .875rem; }
+  .viewer-controls button { min-width: 32px; padding: 4px 3px; }
   .viewer-toolbar, .viewer-controls { justify-content: center; }
   .viewer-content { padding: 10px; }
 }

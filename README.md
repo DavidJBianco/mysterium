@@ -56,21 +56,24 @@ may block downloaded copies. For a source build see [build and test](DESKTOP.md#
 
 The app runs in the menu bar. It bundles Node, Playwright and Chromium. On first launch,
 choose **Continue** after reviewing the Keychain explanation. If sign-in is
-required, choose **Sign In…**, complete the login in a temporary Chrome or
+required, choose **Sign In to D&D Beyond…**, complete the login in a temporary Chrome or
 bundled browser profile and select **Finish Sign-In**.
-Choose [**Set Up…**](DESKTOP.md#connect-an-ai-client) for Codex, Claude
-Desktop or a Claude Code project. You can also copy the stdio configuration
+Choose [**AI Clients**](DESKTOP.md#connect-an-ai-client) (⌘3) for Codex, Claude
+Desktop or a Claude Code project. Choose **Configure Automatically…** to
+preview the registration, then confirm **Configure**. Existing entries offer
+**Review Changes…** or **Review Removal…** with separate confirmation.
+Open **Help** (⌘4) for setup and troubleshooting. You can also copy the stdio configuration
 or enable authenticated Streamable HTTP on loopback. Closing the window
 keeps the app running in the menu bar.
 Later launches start quietly and [check your saved session](DESKTOP.md#session-checks-and-recovery)
 once in the background. Chromium exits after the check if no client needs it.
 If a tool detects an expired session, sign in again, reconnect your client
 and retry. If verification is unavailable, check your connection and choose
-**Retry**. Reopening the app brings its window forward, even if you launch
+**Retry Verification**. Reopening the app brings its window forward, even if you launch
 another copy from a different folder.
 
 Multiple clients can use the same account concurrently. Each has a separate
-browser context. **Settings → Browser Idle Timeout** defaults to 10 minutes.
+browser context. **Settings → Advanced → Browser Idle Timeout** defaults to 10 minutes.
 When the last context closes, Chromium and the Playwright worker exit.
 The next browser request starts them again over the same MCP connection.
 The app saves an encrypted session under
@@ -80,7 +83,7 @@ the desktop login and disconnect Mysterium clients. Your browser stays signed in
 
 ## Connect your AI client
 
-Use the menu or window to copy the client configuration. Merge the Mysterium
+Use **Quick Actions** in the menu or **AI Clients → Manual setup** in the window to copy the client configuration. Merge the Mysterium
 entry into your client settings, preserve the other servers and restart the
 client. Keep Mysterium running. The default stdio command is
 `/Applications/Mysterium.app/Contents/MacOS/mysterium`. See

@@ -211,3 +211,27 @@ test("the stat-block MCP App shows the app-only reader's actionable error", asyn
     "Could not load Synthetic Watcher (creature 42): D&D Beyond's stat-block layout was not recognized."
   );
 });
+
+test("narrow toolbars reflow, respect dark host colors and retain keyboard controls", async t => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 400, height: 780 } });
+  const frame = await openViewer(page);
+  const theme = variables => page.evaluate(variables => document.querySelector("#viewer").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/host-context-changed",
+    params: { theme: "dark", ...(variables && { styles: { variables } }) },
+  }, "*"), variables);
+  await theme();
+  await frame.locator("html[data-theme='dark']").waitFor();
+  const toolbar = frame.locator(".viewer-toolbar");
+  assert.equal(await toolbar.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(43, 41, 50)");
+  assert.ok(await toolbar.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= 90));
+  await frame.locator("#zoom-out").focus();
+  await page.keyboard.press("Tab");
+  await frame.locator("#zoom-in:focus-visible").waitFor({ timeout: 2000 });
+  await page.keyboard.press("Enter");
+  assert.equal(await frame.locator("#zoom-level").textContent(), "110%");
+  await theme({ "--color-background-primary": "#18152d" });
+  await frame.locator("html[style*='--color-background-primary']").waitFor({ timeout: 2000 });
+  assert.equal(await toolbar.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(24, 21, 45)");
+});

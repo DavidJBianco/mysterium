@@ -1,5 +1,7 @@
 import AppKit
 import ArtificiumDesktop
+import ArtificiumUI
+import SwiftUI
 
 // Link this test substitute instead of the production Keychain adapter.
 enum Keychain {
@@ -20,6 +22,8 @@ enum Keychain {
 
 @main
 struct MenuCheck {
+    @MainActor static var inspectAlert: ((NSAlert) -> Void)?
+
     @MainActor static var respond: (String, String, String?) -> Bool = { title, _, _ in
         fatalError("Unexpected alert: " + title)
     }
@@ -31,16 +35,68 @@ struct MenuCheck {
         return child
     }
 
+    static let checkAccessibility = ProcessInfo.processInfo.environment["MYSTERIUM_TEST_AX"] == "1"
+    static let preview = ProcessInfo.processInfo.environment["MYSTERIUM_TEST_MENU_PREVIEW"] == "1"
+
+    // Only capture the test process's own windows, and only during a local visual review.
+    @MainActor static func capture(_ number: Int, _ name: String) throws {
+        guard preview, number > 0 else { return }
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        tool.arguments = ["-x", "-o", "-l", String(number), "bin/artwork/Mysterium-\(name)-window.png"]
+        try tool.run()
+        tool.waitUntilExit()
+        precondition(tool.terminationStatus == 0)
+    }
+
+    @MainActor static func bothAppearances(_ owner: Companion, _ name: String) async {
+        if preview || checkAccessibility { NSApp.activate(ignoringOtherApps: true) }
+        for mode in [Appearance.light, .dark] {
+            owner.setAppearance(mode)
+            try? await Task.sleep(for: .milliseconds(190))
+            try! render(owner.window!, name + "-" + mode.rawValue.lowercased())
+        }
+        owner.setAppearance(.system)
+    }
+
     @MainActor static func render(_ panel: NSWindow, _ name: String) throws {
+        panel.layoutIfNeeded()
+        panel.displayIfNeeded()
+        // A regular developer build can live under a personal home directory.
+        // Export path-bearing views only on explicit opt-in with a disposable copy.
+        let review = name.hasPrefix("review-")
+        if review || ["manual-", "details-", "settings-"].contains(where: name.contains) {
+            guard preview, CommandLine.arguments[1].hasPrefix("/private/tmp/") else { return }
+        }
+        if preview && !review {
+            if panel is CompanionWindow, !panel.isKeyWindow {
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKeyAndOrderFront(nil)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+            CATransaction.flush()
+            try capture(panel.windowNumber, name)
+        }
         let view = panel.contentView!
         let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: image)
+        // The alert backdrop is composited by the window server and is absent
+        // from cacheDisplay. Supply the matching system color in this render.
+        if review {
+            panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSGraphicsContext.saveGraphicsState()
+                defer { NSGraphicsContext.restoreGraphicsState() }
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
+                NSColor.windowBackgroundColor.setFill()
+                NSRect(origin: .zero, size: image.size).fill(using: .destinationOver)
+            }
+        }
         try image.representation(using: .png, properties: [:])!.write(
             to: URL(fileURLWithPath: "bin/artwork/Mysterium-\(name).png"))
     }
 
     @MainActor static func checkSessionActions(_ companion: Companion, _ menu: NSMenu,
-                                               _ panel: NSWindow, renderVerified: Bool) async {
+                                               _ panel: NSWindow, renderVerified: Bool, board: NSPasteboard) async {
         func checkMenu(signIn: Bool, signOut: Bool) {
             companion.menuWillOpen(menu)
             precondition((menu.item(withTitle: "Sign In to D&D Beyond…")?.isEnabled == true) == signIn)
@@ -59,6 +115,10 @@ struct MenuCheck {
         }
         precondition(companion.session == .unavailable && companion.hasSavedSession)
         checkMenu(signIn: false, signOut: true)
+        if renderVerified {
+            try? await Task.sleep(for: .milliseconds(100))
+            try! render(panel, "recovery")
+        }
         companion.receive("verified")
         companion.receive("saved") // A server restart should not start a second check.
         precondition(companion.session == .verified)
@@ -70,6 +130,16 @@ struct MenuCheck {
         precondition(companion.signing && companion.busy)
         checkMenu(signIn: false, signOut: false)
         precondition(menu.item(withTitle: "Finish Sign-In")?.isEnabled == true)
+        precondition(menu.item(withTitle: "Stop Server")?.isEnabled == false)
+        let quick = menu.item(withTitle: "Quick Actions")!.submenu!
+        precondition(quick.item(withTitle: "Streamable HTTP")?.isEnabled == false)
+        let before = companion.port
+        companion.requestStop()
+        companion.stop()
+        companion.toggleHTTP()
+        companion.setPort(before + 1)
+        companion.rotate()
+        precondition(companion.running && companion.signing && !companion.http && companion.port == before)
         companion.receive("checking")
         checkMenu(signIn: false, signOut: false)
         companion.receive("verified")
@@ -85,6 +155,9 @@ struct MenuCheck {
         if renderVerified {
             try? await Task.sleep(for: .milliseconds(150))
             try! render(panel, "verified")
+            panel.close()
+            companion.showWindow()
+            await checkPresentation(companion, menu, companion.window!, board)
         }
         companion.requestSignOut { false }
         precondition(companion.session == .verified)
@@ -110,6 +183,11 @@ struct MenuCheck {
         let project = directory.appendingPathComponent("Sample Project")
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let unsafe = Companion(root: directory.appendingPathComponent("${UNSAFE}/Contents"), home: directory,
+                               settings: UserDefaults(suiteName: home.lastPathComponent)!, pasteboard: board)
+        precondition(unsafe.snippet(for: .project) == nil)
         let manual = try companion.registration()
         precondition(manual.command == contents.appendingPathComponent("MacOS/mysterium").path)
         for client in ClientTarget.allCases {
@@ -127,6 +205,7 @@ struct MenuCheck {
             case .project: snippet = try manual.claudeCodeProjectJSON(named: "mysterium")
             case .codex: snippet = Data(try manual.toml(named: "mysterium").utf8)
             }
+            precondition(companion.snippet(for: client) == String(decoding: snippet, as: UTF8.self))
             try snippet.write(to: file)
             let matching = try await setup.run(.inspect)
             precondition(matching.state == .configured)
@@ -156,7 +235,12 @@ struct MenuCheck {
     @MainActor static func main() throws {
         let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
         if CommandLine.arguments.count == 2 {
-            let home = URL(fileURLWithPath: "/tmp").appendingPathComponent("myst-" + UUID().uuidString)
+            if checkAccessibility,
+               (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true {
+                print("Interactive accessibility verification requires an unlocked desktop.")
+                exit(2)
+            }
+            let home = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("myst-" + UUID().uuidString)
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             defer {
                 UserDefaults.standard.removePersistentDomain(forName: home.lastPathComponent)
@@ -178,12 +262,15 @@ struct MenuCheck {
         }
 
         let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
+        app.setActivationPolicy(CommandLine.arguments[2] == "first" ? .accessory : .prohibited)
         let contents = URL(fileURLWithPath: CommandLine.arguments[1])
         let mode = CommandLine.arguments[2]
         let home = URL(fileURLWithPath: CommandLine.arguments[3])
         let settings = UserDefaults(suiteName: home.lastPathComponent)!
-        let companion = Companion(root: contents, home: home, settings: settings)
+        if mode == "first", checkAccessibility { settings.set(Int.random(in: 50000...64000), forKey: "port") }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let companion = Companion(root: contents, home: home, settings: settings, pasteboard: board)
         if mode == "transition" {
             precondition(companion.claimInstance())
             app.delegate = companion
@@ -246,7 +333,8 @@ struct MenuCheck {
         var duplicate: Process?
         app.applicationIconImage = NSImage(contentsOf: contents.appendingPathComponent("Resources/Mysterium.icns"))
         app.delegate = companion
-        let deadline = Date().addingTimeInterval(15)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (preview || checkAccessibility ? 150 : 70)) { fatalError("Menu check failed to exit") }
+        let deadline = Date().addingTimeInterval(preview || checkAccessibility ? 145 : 65)
         Task { @MainActor in
             while stage < 4 {
                 try? await Task.sleep(for: .milliseconds(100))
@@ -256,10 +344,20 @@ struct MenuCheck {
                 if stage == -1 {
                     precondition(companion.needsKeychain && !companion.hasWorker)
                     precondition(companion.window?.isVisible == true)
-                    precondition(!titles.contains("Streamable HTTP"))
+                    precondition(!titles.contains("Quick Actions") && !titles.contains("Settings…"))
                     if mode == "first" {
                         precondition(Keychain.requests.isEmpty)
+                        precondition(menu.item(withTitle: "About Mysterium") != nil)
+                        precondition(companion.destination == .overview)
+                        _ = key(companion.window!, "2", 19)
+                        _ = key(companion.window!, ",", 43)
+                        _ = key(companion.window!, "3", 20)
+                        companion.showClients()
+                        companion.showSettings()
+                        precondition(!companion.inspecting && companion.inspection == nil)
+                        precondition(companion.destination == .overview)
                         try! render(companion.window!, "keychain")
+                        await bothAppearances(companion, "keychain")
                         companion.window?.close()
                         duplicate = try! launch(home.appendingPathComponent("other-copy"), "duplicate", home)
                         stage = -2
@@ -284,15 +382,20 @@ struct MenuCheck {
                     precondition(duplicate?.terminationStatus == 0 && Keychain.requests == [true])
                     stage = 0
                 } else if stage == 0 && titles.contains("Sign-in required") {
-                    precondition(titles.contains("0 clients · Browser idle"))
+                    precondition(titles.contains("AI Clients · 0 connections") && !titles.joined().contains("Browser"))
                     precondition(titles.contains("Sign In to D&D Beyond…"))
-                    precondition(titles.contains("Streamable HTTP"))
-                    precondition(menu.item(withTitle: "Show in Dock")?.state == .off)
-                    let timeout = menu.item(withTitle: "Browser Idle Timeout")!.submenu!
-                    let expected = mode == "first" ? 10 : 15
-                    precondition(companion.idleMinutes == expected && timeout.item(withTag: expected)?.state == .on)
-                    let selection = timeout.item(withTag: 15)!
-                    app.sendAction(selection.action!, to: selection.target, from: selection)
+                    let quick = menu.item(withTitle: "Quick Actions")!.submenu!
+                    precondition(quick.item(withTitle: "Streamable HTTP")?.state == .off)
+                    let dock = quick.item(withTitle: "Show in Dock")!
+                    precondition(dock.state == (mode == "quiet" ? .on : .off))
+                    if mode == "quiet" {
+                        precondition(app.activationPolicy() == .regular)
+                        precondition(app.sendAction(dock.action!, to: dock.target, from: dock))
+                        precondition(!companion.showInDock && app.activationPolicy() == .accessory)
+                    }
+                    precondition(quick.item(withTitle: "Browser Idle Timeout") == nil)
+                    precondition(companion.idleMinutes == (mode == "first" ? 10 : 15))
+                    companion.setIdleMinutes(15)
                     companion.setIdleMinutes(0)
                     precondition(companion.idleMinutes == 15 && companion.running)
                     precondition(settings.integer(forKey: "idleMinutes") == 15)
@@ -301,38 +404,112 @@ struct MenuCheck {
                     if mode == "first" {
                         precondition(companion.window?.title == "Welcome to Mysterium")
                         precondition(companion.window?.isVisible == true)
-                        precondition(companion.window!.frame.height >= 400)
+                        precondition(companion.window!.contentLayoutRect.size == Companion.dashboardSize)
                         try! render(companion.window!, "welcome")
+                        await bothAppearances(companion, "welcome")
                         try! await checkSetup(companion, contents: contents, home: home)
                         await checkUnexpectedExit(in: home)
                         companion.window?.close()
                         precondition(Keychain.requests == [true])
                     } else if mode == "quiet" {
                         precondition(companion.window == nil && Keychain.requests == [false])
+                        precondition(companion.appearance == .dark)
+                        companion.setAppearance(.system)
+                        precondition(NSApp.appearance == nil)
                     } else {
                         precondition(Keychain.requests == [false, true, true])
                         companion.window?.close()
                     }
                     precondition(companion.running && settings.bool(forKey: "didExplainKeychain"))
-                    let open = menu.item(withTitle: "Open Mysterium…")!
+                    let open = menu.item(withTitle: "Show Mysterium")!
                     app.sendAction(open.action!, to: open.target, from: open)
                     let panel = companion.window!
                     precondition(panel.title == "Mysterium")
                     precondition(panel.frame.height > 400, "Center the full window, not just the title bar")
                     _ = companion.applicationShouldHandleReopen(app, hasVisibleWindows: true)
                     precondition(companion.window === panel)
-                    await checkSessionActions(companion, menu, panel, renderVerified: mode == "first")
-                    panel.close()
+                    await checkSessionActions(companion, menu, panel, renderVerified: mode == "first", board: board)
+                    if mode == "first" {
+                        precondition(board.string(forType: .string) == nil)
+                        companion.codex()
+                        precondition(board.string(forType: .string)?.contains("mcp_servers") == true)
+                        companion.claude()
+                        precondition(board.string(forType: .string)?.contains("mcpServers") == true)
+                        companion.copyURL()
+                        precondition(board.string(forType: .string) == companion.httpURL)
+                        companion.copyToken()
+                        let revision = board.changeCount
+                        companion.codex()
+                        companion.clearToken(revision: revision)
+                        precondition(board.string(forType: .string)?.contains("mcp_servers") == true)
+                        companion.copyToken()
+                        companion.clearToken(revision: board.changeCount)
+                        precondition(board.string(forType: .string) == nil)
+                        precondition(app.sendAction(dock.action!, to: dock.target, from: dock))
+                        precondition(companion.showInDock && settings.bool(forKey: "showInDock"))
+                    }
+                    if mode == "first", checkAccessibility {
+                        companion.showSettings()
+                        try? await Task.sleep(for: .milliseconds(300))
+                        _ = menuAX(press: "Advanced")
+                        await waitFor { menuAX().contains("Allow local HTTP connections") }
+                        for enabled in [true, false] {
+                            _ = menuAX(press: "Allow local HTTP connections")
+                            await waitFor { companion.http == enabled && companion.running && companion.session == .missing }
+                            precondition(settings.bool(forKey: "http") == enabled)
+                            if enabled { try! render(panel, "http-dark") }
+                        }
+                        print("Verified HTTP switch persistence and worker restarts.")
+                        companion.showOverview()
+                    }
+                    precondition(key(companion.window!, "w", 13))
                     precondition(companion.window == nil)
                     stage = 1
                     duplicate = try! launch(home.appendingPathComponent("other-copy"), "duplicate", home)
                 } else if stage == 1 && companion.window?.isVisible == true && duplicate?.isRunning == false {
                     precondition(duplicate?.terminationStatus == 0 && companion.running)
-                    companion.window?.close()
+                    let useUI = checkAccessibility && mode == "first"
+                    if useUI { try? await Task.sleep(for: .milliseconds(200)) }
                     stage = 2
                     let stop = menu.item(withTitle: "Stop Server")!
-                    app.sendAction(stop.action!, to: stop.target, from: stop)
+                    let unexpected = respond
+                    var approvals = [false, true]
+                    respond = { _, message, action in
+                        precondition(action == "Stop Server" && message.contains("disconnects"))
+                        return approvals.removeFirst()
+                    }
+                    inspectAlert = { dialog in
+                        precondition(dialog.buttons[0].hasDestructiveAction && dialog.buttons[0].keyEquivalent.isEmpty)
+                        precondition(dialog.buttons[1].keyEquivalent == "\u{1b}")
+                        if useUI {
+                            let approve = approvals.first!
+                            let click: @MainActor @Sendable () -> Void = {
+                                dialog.buttons[approve ? 0 : 1].performClick(nil)
+                            }
+                            let timer = Timer(fire: Date().addingTimeInterval(0.3), interval: 0, repeats: false) { _ in
+                                MainActor.assumeIsolated { click() }
+                            }
+                            RunLoop.main.add(timer, forMode: .modalPanel)
+                            precondition(dialog.runModal() == (approve ? .alertFirstButtonReturn : .alertSecondButtonReturn))
+                        }
+                    }
+                    for count in [1, 0] {
+                        if useUI {
+                            _ = menuAX(press: "Stop Server")
+                            await waitFor { approvals.count == count }
+                        } else {
+                            precondition(app.sendAction(stop.action!, to: stop.target, from: stop))
+                        }
+                        precondition(approvals.count == count)
+                        if count == 1 { precondition(companion.running) }
+                    }
+                    companion.window?.close()
+                    inspectAlert = nil
+                    respond = unexpected
                 } else if stage == 2 && titles.contains("Start Server") {
+                    precondition(!titles.contains("Sign Out…") && !titles.contains("Verify Session"))
+                    companion.verify()
+                    companion.requestSignOut { fatalError("Asked to sign out with no worker") }
                     // Stopping the worker must not release the app lock.
                     duplicate = try! launch(home.appendingPathComponent("other-copy"), "duplicate", home)
                     stage = 3
@@ -347,6 +524,7 @@ struct MenuCheck {
         }
         app.run()
         precondition(stage == 4)
+        print("Verified", mode, "launch, Command-W, stop cancellation and confirmation.")
         settings.synchronize()
     }
 }
@@ -398,9 +576,11 @@ extension MenuCheck {
         menu.setPort(ports[2])
         await waitFor { !menu.hasWorker }
         precondition(!menu.running && menu.clients == 0 && menu.state.contains("Start failed"))
+        precondition(menu.failureHint?.contains("port") == true)
         await checkpoint("conflict")
         menu.start()
         await ready()
+        precondition(menu.failureHint == nil)
         await checkpoint("recovered")
         menu.toggleHTTP()
         await ready()
@@ -420,31 +600,51 @@ extension MenuCheck {
         let files = FileManager.default
         let unexpected = respond
         defer { respond = unexpected }
-        func review(_ steps: [(String, Bool)], edit: Data? = nil) async {
+        menu.selectClient(.desktop)
+        menu.navigate(.clients)
+        defer { menu.navigate(.overview) }
+        func review(_ steps: [(String, Bool)], edit: Data? = nil, beforePress: Data? = nil) async {
+            menu.refreshClient()
+            await waitFor { !menu.inspecting }
+            if let beforePress { try! beforePress.write(to: file) }
             var remaining = steps
             respond = { title, text, button in
                 precondition(!text.contains("private-marker") && !title.contains("private-marker"))
                 let (expected, answer) = remaining.removeFirst()
                 precondition((button ?? title) == expected)
-                if button == "Add" {
-                    precondition(text.contains("Transport  stdio"))
+                if button == "Configure" {
+                    precondition(text.contains("Review this local registration"))
                     if let edit { try! edit.write(to: file) }
                 }
                 return answer
             }
-            menu.reviewClient(.desktop)
+            menu.reviewClient(.desktop, displayed: menu.inspection!)
             await waitFor { !menu.reviewingClient }
             precondition(remaining.isEmpty)
         }
-        await review([("Add", false)])
+        inspectAlert = { dialog in
+            guard let preview = dialog.accessoryView else { fatalError("Missing registration preview") }
+            precondition(preview.frame.width >= 360 && preview.frame.height >= 160)
+        }
+        await review([("Configure", false)])
+        inspectAlert = nil
         precondition(!files.fileExists(atPath: file.path))
         try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try peer.write(to: file)
+        // Even an edit that leaves the action title unchanged invalidates review.
+        await review([("Client settings changed", true)], beforePress: peer)
+        precondition(files.contents(atPath: file.path) == peer && menu.inspection?.state == .missing)
         let failure = ("Couldn’t confirm the client settings", false)
-        await review([("Add", true), failure], edit: other)
+        await review([("Configure", true), failure], edit: other)
         precondition(files.contents(atPath: file.path) == other)
         await review([("Review Replacement…", false)])
+        inspectAlert = { dialog in
+            if dialog.buttons.first?.title == "Replace" {
+                precondition(dialog.buttons[0].hasDestructiveAction && dialog.buttons[0].keyEquivalent.isEmpty)
+                precondition(dialog.buttons[1].keyEquivalent == "\u{1b}")
+            }
+        }
         await review([("Review Replacement…", true), ("Replace", false)])
+        inspectAlert = nil
         precondition(files.contents(atPath: file.path) == other)
         try Data().write(to: backups)
         await review([("Review Replacement…", true), ("Replace", true), failure])
@@ -462,5 +662,459 @@ extension MenuCheck {
         try Data(contentsOf: copies[0]).write(to: file)
         precondition(files.contents(atPath: file.path) == other)
         await review([("Review Replacement…", false)])
+    }
+}
+
+// Exercise AppKit actions and the SwiftUI accessibility hierarchy in-process.
+// No System Events access, global key events, real clipboard or Keychain.
+extension MenuCheck {
+    @MainActor static func menuAX(press title: String? = nil) -> [String] {
+        var target: AXUIElement?
+        func walk(_ node: AXUIElement, _ depth: Int) -> [String] {
+            if depth > 22 { return [] }
+            var items: CFTypeRef?
+            var result: [String] = []
+            for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+                if AXUIElementCopyAttributeValue(node, key as CFString, &items) == .success, let s = items as? String {
+                    result.append(s)
+                }
+            }
+            if let title, result.contains(title) {
+                var actions: CFArray?
+                if AXUIElementCopyActionNames(node, &actions) == .success,
+                   (actions as? [String])?.contains(kAXPressAction) == true {
+                    target = node
+                }
+            }
+            if AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &items) == .success,
+               let children = items as? [AXUIElement] {
+                result += children.flatMap { walk($0, depth + 1) }
+            }
+            return result
+        }
+        let labels = walk(AXUIElementCreateApplication(getpid()), 0)
+        if let target, let title {
+            precondition(AXUIElementPerformAction(target, kAXPressAction as CFString) == .success)
+            print("AXPress", title)
+            fflush(stdout)
+        } else if let title {
+            print("Missing accessible control", title)
+            fflush(stdout)
+            fatalError("Missing accessible control " + title)
+        }
+        return labels
+    }
+
+    @MainActor static func key(_ panel: NSWindow, _ text: String, _ code: UInt16,
+                                modifiers: NSEvent.ModifierFlags = .command) -> Bool {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+        return panel.performKeyEquivalent(with: event)
+    }
+
+    @MainActor static func checkLicense(_ owner: Companion, _ about: NSWindow, _ suffix: String) async {
+        let bundled = try! String(contentsOf: owner.root.appendingPathComponent("Resources/LICENSE"), encoding: .utf8)
+        let blocks = bundled.trimmingCharacters(in: .newlines).components(separatedBy: "\n\n")
+        precondition(blocks.count == 5)
+        let paragraphs = blocks.dropFirst(2).map { $0.replacingOccurrences(of: "\n", with: " ") }
+        let expected = (Array(blocks.prefix(2)) + paragraphs).joined(separator: "\n\n")
+        await waitFor { about.attachedSheet != nil && menuAX().joined().contains(expected) }
+        let sheet = about.attachedSheet!
+        try? await Task.sleep(for: .milliseconds(350))
+        try! render(sheet, "license-" + suffix)
+        func findScroll(_ view: NSView) -> NSScrollView? {
+            if let pane = view as? NSScrollView, pane.documentView != nil { return pane }
+            return view.subviews.compactMap(findScroll).first
+        }
+        guard let pane = findScroll(sheet.contentView!), let document = pane.documentView else {
+            fatalError("The license must scroll to the final disclaimer")
+        }
+        let initial = pane.documentVisibleRect
+        document.scroll(NSPoint(x: 0, y: document.frame.height - pane.contentSize.height))
+        await waitFor {
+            pane.documentVisibleRect.minY > initial.minY &&
+                pane.documentVisibleRect.maxY >= document.bounds.maxY - 1
+        }
+        try? await Task.sleep(for: .milliseconds(350))
+        try! render(sheet, "license-bottom-" + suffix)
+        print("Verified separate credits, unbroken MIT paragraphs and scroll to final disclaimer", suffix)
+        fflush(stdout)
+    }
+
+    @MainActor static func checkManual(_ owner: Companion, _ panel: NSWindow, _ board: NSPasteboard,
+                                       _ suffix: String, expanded: Bool = false) async {
+        func copy(_ field: String, _ expected: String) async {
+            board.clearContents()
+            _ = menuAX(press: "Copy " + field)
+            await waitFor { board.string(forType: .string) == expected }
+            board.clearContents()
+        }
+        await copy("test question", ClientPanel.question)
+        if !expanded { _ = menuAX(press: "Manual setup") }
+        await waitFor { menuAX().contains("Copy settings") }
+        try? await Task.sleep(for: .milliseconds(350))
+        func scroll(_ view: NSView) {
+            if let pane = view as? NSScrollView, let doc = pane.documentView {
+                doc.scroll(NSPoint(x: 0, y: max(0, doc.frame.height - pane.contentSize.height)))
+            } else { view.subviews.forEach(scroll) }
+        }
+        scroll(panel.contentView!)
+        try? await Task.sleep(for: .milliseconds(350))
+        try! render(panel, "manual-" + suffix)
+        await copy("file to edit", owner.inspection!.file)
+        await copy("settings", owner.snippet(for: owner.selectedClient)!)
+        print("Verified all three copies", suffix)
+        fflush(stdout)
+    }
+
+    @MainActor private final class CompactMenuCheck: NSObject {
+        @objc func chooseSettings(_ timer: Timer) {
+            guard let menu = timer.userInfo as? NSMenu else { fatalError("Missing compact menu") }
+            defer { menu.cancelTracking() }
+            let titles = menu.items.map(\.title).filter { !$0.isEmpty }
+            precondition(titles == Destination.allCases.map(\.rawValue) + ["About Mysterium"])
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Settings"))
+        }
+    }
+
+    // AppKit creates the compact SwiftUI menu lazily. Inspect only this process’s
+    // menu and dispatch its own item action while it is tracking.
+    @MainActor static func checkCompactMenu(_ owner: Companion) async {
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+            object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                let timer = Timer(fireAt: Date().addingTimeInterval(0.25), interval: 0,
+                    target: CompactMenuCheck(), selector: #selector(CompactMenuCheck.chooseSettings(_:)),
+                    userInfo: note.object, repeats: false)
+                RunLoop.main.add(timer, forMode: .eventTracking)
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        _ = menuAX(press: "Navigate")
+        await waitFor { owner.destination == .settings }
+        print("Verified compact menu destinations and Settings action.")
+    }
+
+    // Exercise the displayed action, including a settings edit after display
+    // but before the press. Only checkSetup's disposable Claude file is used.
+    @MainActor static func checkRegistration(_ owner: Companion, _ panel: NSWindow, _ suffix: String) async throws {
+        let file = owner.home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
+        let files = FileManager.default
+        let original = try Data(contentsOf: file)
+        let matching = Data(owner.snippet(for: .desktop)!.utf8)
+        let different = Data(#"{"mcpServers":{"mysterium":{"command":"private-marker"}}}"#.utf8)
+        let unexpected = respond
+        defer { inspectAlert = nil; respond = unexpected }
+
+        func action(_ name: String, _ steps: [(String, Bool, String?)]) async {
+            var remaining = steps
+            var clicked: Bool?
+            inspectAlert = { dialog in
+                let (_, answer, capture) = remaining.first!
+                guard dialog.accessoryView != nil || capture != nil else { return }
+                let before = files.contents(atPath: file.path)
+                dialog.layout()
+                dialog.window.animationBehavior = .none
+                let perform: @MainActor @Sendable () -> Void = {
+                    if checkAccessibility {
+                        let details = menuAX().joined(separator: " ")
+                        if dialog.accessoryView != nil {
+                            precondition(details.contains("stdio") && details.contains("mysterium") && details.contains("Claude Desktop"))
+                        }
+                        precondition(!details.contains("private-marker"))
+                    }
+                    if let capture { try! render(dialog.window, "review-" + capture + suffix) }
+                    precondition(files.contents(atPath: file.path) == before)
+                    dialog.buttons[answer ? 0 : 1].performClick(nil)
+                }
+                let timer = Timer(fire: Date().addingTimeInterval(0.35), interval: 0, repeats: false) { _ in
+                    MainActor.assumeIsolated { perform() }
+                }
+                RunLoop.main.add(timer, forMode: .modalPanel)
+                let result = dialog.runModal()
+                precondition(result == (answer ? .alertFirstButtonReturn : .alertSecondButtonReturn))
+                clicked = result == .alertFirstButtonReturn
+            }
+            respond = { title, _, button in
+                let (expected, answer, _) = remaining.removeFirst()
+                precondition((button ?? title) == expected)
+                if button != nil { precondition(clicked == answer) }
+                defer { clicked = nil }
+                return clicked ?? answer
+            }
+            precondition(owner.inspection?.state.actionTitle == name)
+            if checkAccessibility {
+                await waitFor { menuAX().contains(name) }
+                _ = menuAX(press: name)
+            } else { owner.reviewClient(.desktop, displayed: owner.inspection!) }
+            await waitFor { remaining.isEmpty && !owner.reviewingClient }
+        }
+
+        func captureState(_ name: String, title: String) async throws {
+            for narrow in [false, true] {
+                panel.setContentSize(narrow ? NSSize(width: 390, height: 480) : Companion.dashboardSize)
+                try? await Task.sleep(for: .milliseconds(200))
+                if checkAccessibility {
+                    let labels = menuAX()
+                    precondition(labels.contains(title) && !labels.contains("Review Settings…"))
+                }
+                try render(panel, (narrow ? "narrow-" : "") + name + "-" + suffix)
+            }
+            panel.setContentSize(Companion.dashboardSize)
+            try? await Task.sleep(for: .milliseconds(180))
+        }
+
+        let configure = "Configure Automatically…", remove = "Review Removal…", change = "Review Changes…"
+        await action(configure, [("Configure", false, "")])
+        precondition(files.contents(atPath: file.path) == original)
+        try matching.write(to: file)
+        await action(configure, [("Client settings changed", true, "stale-")])
+        precondition(owner.inspection?.state == .configured && files.contents(atPath: file.path) == matching)
+        try await captureState("configured", title: remove)
+        await action(remove, [("Remove", false, "remove-")])
+        precondition(files.contents(atPath: file.path) == matching)
+        try different.write(to: file)
+        owner.refreshClient()
+        await waitFor { !owner.inspecting }
+        try await captureState("different", title: change)
+        await action(change, [("Review Replacement…", true, "changes-"), ("Replace", false, "replace-")])
+        precondition(files.contents(atPath: file.path) == different)
+        try original.write(to: file)
+        owner.refreshClient()
+        await waitFor { !owner.inspecting }
+        await action(configure, [("Configure", true, nil), ("Mysterium configured", true, nil)])
+        precondition(owner.inspection?.state == .configured)
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! NSDictionary
+        let expected = try JSONSerialization.jsonObject(with: matching) as! NSDictionary
+        precondition(saved == expected)
+        await action(remove, [("Remove", true, nil), ("Mysterium removed", true, nil)])
+        precondition(owner.inspection?.state == .missing)
+        let removed = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! NSDictionary
+        let initial = try JSONSerialization.jsonObject(with: original) as! NSDictionary
+        precondition(removed == initial)
+        print("Verified all setup titles, cancellation, stale preflight, Configure and Remove with file checks", suffix)
+    }
+
+    @MainActor static func checkPresentation(_ owner: Companion, _ menu: NSMenu, _ panel: NSWindow, _ board: NSPasteboard) async {
+        func pause() async { try? await Task.sleep(for: .milliseconds(130)) }
+        func choose(_ name: String) {
+            owner.menuWillOpen(menu)
+            let item = menu.item(withTitle: name)!
+            precondition(item.isEnabled && NSApp.sendAction(item.action!, to: item.target, from: item))
+        }
+        // Start a read-only check, leave the page and ensure no response leaks into another view.
+        owner.navigate(.clients)
+        precondition(owner.inspecting)
+        owner.navigate(.overview)
+        precondition(!owner.inspecting && owner.inspection == nil)
+        precondition(Destination.allCases.map(\.rawValue) == ["Overview", "Settings", "AI Clients", "Help"])
+        precondition(Companion.validPort("1024") == 1024 && Companion.validPort("65535") == 65535)
+        for bad in ["", "123x", "1023", "65536"] { precondition(Companion.validPort(bad) == nil) }
+        precondition(Companion.version(owner.root).contains("."))
+        let longPath = "/Sample/" + String(repeating: "Mélange", count: 300)
+        let scroll = reviewAccessory(ClientReviewSummary(client: "Claude Code", scope: "Selected project",
+            transport: "stdio", destination: longPath, change: "Replace", risk: "Review local paths.")) as! NSScrollView
+        precondition(scroll.documentView!.frame.height > scroll.frame.height && scroll.frame.height <= 330)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.documentView!.frame.height - scroll.contentSize.height))
+        precondition(scroll.documentVisibleRect.minY > 0)
+        for mode in [Appearance.light, .dark] {
+            let suffix = mode.rawValue.lowercased()
+            owner.setAppearance(mode)
+            choose("Show Mysterium")
+            await pause()
+            if preview {
+                menu.autoenablesItems = false
+                owner.menuWillOpen(menu)
+                let finish: @MainActor @Sendable () -> Void = {
+                    defer { menu.cancelTracking() }
+                    let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+                    for info in windows ?? [] where info[kCGWindowOwnerPID as String] as? Int32 == getpid() {
+                        guard let id = info[kCGWindowNumber as String] as? Int,
+                              let bounds = info[kCGWindowBounds as String] as? [String: Double],
+                              (bounds["Height"] ?? 0) > 180, id != panel.windowNumber else { continue }
+                        try! capture(id, "menu-" + suffix)
+                    }
+                }
+                let close = Timer(fire: Date().addingTimeInterval(0.6), interval: 0, repeats: false) { _ in
+                    MainActor.assumeIsolated { finish() }
+                }
+                RunLoop.main.add(close, forMode: .eventTracking)
+                RunLoop.main.add(close, forMode: .common)
+                menu.popUp(positioning: nil, at: NSPoint(x: 250, y: 660), in: nil)
+            }
+            // Interactive AX checks require an accessible foreground window.
+            // Keep headless installer runs independent of the desktop session.
+            if checkAccessibility {
+                let expected = ["Server Running", "D&D Beyond Session verified",
+                                "AI Clients 0 connections", "Verify Session", "Sign Out"]
+                await waitFor {
+                    let overview = menuAX().joined(separator: " ").components(separatedBy:
+                        CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",")))
+                        .filter { !$0.isEmpty }.joined(separator: " ")
+                    return expected.allSatisfy { overview.contains($0) } && !overview.contains("Browser") &&
+                        !overview.contains("Review AI Clients") && !overview.contains("Recent Activity")
+                }
+                print("Verified accessible status rows and account actions in " + suffix)
+            }
+            precondition(panel.contentLayoutRect.size == Companion.dashboardSize)
+            try! render(panel, "overview-" + suffix)
+            owner.receive("unavailable")
+            await pause()
+            precondition(panel.contentLayoutRect.size == Companion.dashboardSize)
+            try! render(panel, "recovery-" + suffix)
+            owner.receive("verified")
+            await pause()
+            precondition(key(panel, ",", 43))
+            await pause()
+            precondition(owner.destination == .settings)
+            try! render(panel, "settings-" + suffix)
+            if checkAccessibility {
+                _ = menuAX(press: mode == .light ? "Dark" : "Light")
+                await waitFor { owner.appearance != mode }
+                _ = menuAX(press: mode.rawValue)
+                await waitFor { owner.appearance == mode }
+                _ = menuAX(press: "Advanced")
+                await waitFor { menuAX().contains("Allow local HTTP connections") }
+                try? await Task.sleep(for: .milliseconds(400))
+                try! render(panel, "advanced-" + suffix)
+            }
+            precondition(key(panel, "\u{1b}", 53, modifiers: []))
+            await pause()
+            precondition(owner.destination == .overview)
+            if checkAccessibility { _ = menuAX(press: "AI Clients") }
+            else { choose("AI Clients…") }
+            await pause()
+            precondition(owner.destination == .clients)
+            await waitFor { !owner.inspecting }
+            precondition(owner.inspection?.state == .missing)
+            await pause()
+            try! render(panel, "clients-" + suffix)
+            if checkAccessibility {
+                let previous = owner.inspectionID
+                _ = menuAX(press: "Check settings again")
+                await waitFor { previous != owner.inspectionID && !owner.inspecting }
+                precondition(owner.inspection?.state == .missing)
+                await pause()
+                await checkManual(owner, panel, board, suffix)
+                _ = menuAX(press: "Claude Code")
+                await waitFor { owner.selectedClient == .project && !owner.inspecting }
+                precondition(owner.inspection == nil)
+                // Stand in for the open-panel result with the disposable project from checkSetup.
+                owner.clientProject = owner.home.appendingPathComponent("Sample Project")
+                owner.refreshClient()
+                await waitFor { !owner.inspecting }
+                precondition(owner.inspection?.file.hasSuffix("/Sample Project/.mcp.json") == true)
+                await pause()
+                await checkManual(owner, panel, board, "project-" + suffix, expanded: true)
+                owner.clientProject = nil
+            }
+            precondition(key(panel, "1", 18) && owner.destination == .overview)
+            owner.selectClient(.codex)
+            await pause()
+            precondition(key(panel, "2", 19) && owner.destination == .settings)
+            precondition(key(panel, "3", 20) && owner.destination == .clients)
+            await waitFor { !owner.inspecting }
+            await pause()
+            if checkAccessibility { _ = menuAX(press: "Claude Desktop") }
+            else { owner.selectClient(.desktop) }
+            await waitFor { owner.selectedClient == .desktop && !owner.inspecting }
+            await pause()
+            try! await checkRegistration(owner, panel, suffix)
+            if checkAccessibility {
+                await pause()
+                await checkManual(owner, panel, board, "desktop-" + suffix)
+            }
+            precondition(key(panel, "4", 21) && owner.destination == .help)
+            _ = key(panel, "5", 23)
+            precondition(owner.destination == .help)
+            await pause()
+            try! render(panel, "help-" + suffix)
+            if checkAccessibility {
+                _ = menuAX(press: "Connect an AI client")
+                await waitFor { menuAX().joined().contains("Configure Automatically…") }
+                try? await Task.sleep(for: .milliseconds(400))
+                try! render(panel, "setup-help-" + suffix)
+                _ = menuAX(press: "Connect an AI client")
+                try? await Task.sleep(for: .milliseconds(400))
+                _ = menuAX(press: "Technical details")
+                await waitFor { menuAX().contains("Running copy") }
+                try? await Task.sleep(for: .milliseconds(400))
+                try! render(panel, "details-" + suffix)
+                _ = menuAX(press: "About Mysterium")
+                await waitFor { owner.about != nil }
+            } else { choose("About Mysterium") }
+            await pause()
+            let about = owner.about!
+            precondition(about.isVisible)
+            if checkAccessibility {
+                await waitFor {
+                    let aboutText = menuAX().joined()
+                    return aboutText.contains(Companion.version(owner.root)) &&
+                        aboutText.contains("© 2026 DavidJBianco and Mysterium contributors") &&
+                        aboutText.contains("Portions © 2026 ddb-mcp contributors")
+                }
+            }
+            try! render(about, "about-" + suffix)
+            if checkAccessibility {
+                _ = menuAX(press: "View MIT License")
+                await checkLicense(owner, about, suffix)
+                if mode == .light {
+                    _ = menuAX(press: "Done")
+                } else {
+                    precondition(key(about.attachedSheet!, "\u{1b}", 53, modifiers: []))
+                }
+                await waitFor { about.attachedSheet == nil }
+            }
+            about.close()
+            precondition(owner.about == nil && owner.window === panel)
+            owner.selectClient(.codex)
+            choose("Show Mysterium")
+            owner.receive("signing")
+            await pause()
+            precondition(!owner.canChangeServer)
+            try! render(panel, "signing-" + suffix)
+            owner.receive("verified")
+            let small = NSSize(width: 390, height: 480)
+            panel.setContentSize(small)
+            for (shortcut, code, page) in [("1", UInt16(18), Destination.overview), ("2", 19, .settings),
+                                           ("3", 20, .clients), ("4", 21, .help)] {
+                precondition(key(panel, shortcut, code))
+                await waitFor { !owner.inspecting }
+                await pause()
+                precondition(owner.destination == page && panel.contentLayoutRect.size == small)
+                try! render(panel, "narrow-" + String(describing: page) + "-" + suffix)
+                if checkAccessibility && page == .overview { await checkCompactMenu(owner) }
+                if checkAccessibility && page == .clients {
+                    precondition(menuAX().contains("Configure Automatically…"))
+                    _ = menuAX(press: "Claude Desktop")
+                    await waitFor { owner.selectedClient == .desktop && !owner.inspecting }
+                    await pause()
+                    _ = menuAX(press: "Codex")
+                    await waitFor { owner.selectedClient == .codex && !owner.inspecting }
+                    await pause()
+                    await checkManual(owner, panel, board, "narrow-" + suffix)
+                }
+                if checkAccessibility && page == .settings {
+                    precondition(menuAX().contains("Navigate"))
+                    _ = menuAX(press: "Advanced")
+                    await waitFor { menuAX().contains("Allow local HTTP connections") }
+                    try? await Task.sleep(for: .milliseconds(400))
+                    try! render(panel, "narrow-advanced-" + suffix)
+                    let labels = menuAX().joined()
+                    precondition(labels.contains("Show in Dock") && labels.contains("Allow local HTTP connections"))
+                }
+            }
+            precondition(key(panel, "\u{1b}", 53, modifiers: []) && owner.destination == .overview)
+            choose("Settings…")
+            precondition(owner.destination == .settings)
+            panel.setContentSize(Companion.dashboardSize)
+            await pause()
+            precondition(owner.destination == .settings && panel.contentLayoutRect.size == Companion.dashboardSize)
+            choose("Show Mysterium")
+        }
+        if checkAccessibility { print("Verified registration and About accessibility in both appearances.") }
+        print("Verified wide and narrow navigation, native Cancel, Command-1/2/3/4, Command-comma, Escape and appearance.")
     }
 }
