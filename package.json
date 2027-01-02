@@ -1,7 +1,7 @@
 {
   "name": "mysterium",
-  "version": "2.0.0-alpha.1",
-  "macOSBuild": 2,
+  "version": "2.0.0-rc.1",
+  "macOSBuild": 3,
   "license": "MIT",
   "description": "Local MCP server and macOS companion for authenticated D&D Beyond content",
   "type": "module",

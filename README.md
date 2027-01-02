@@ -43,7 +43,7 @@ extends it with tools for play and campaign preparation.
 
 ## Install on macOS
 
-The [first desktop alpha](releases/v2.0.0-alpha.1.md) is for testing on
+The [first desktop release candidate](releases/v2.0.0-rc.1.md) is for testing on
 Apple Silicon Macs with macOS 15 or later. For the stable Docker release,
 see [v1.2.0](https://github.com/DavidJBianco/mysterium/releases/tag/v1.2.0).
 
