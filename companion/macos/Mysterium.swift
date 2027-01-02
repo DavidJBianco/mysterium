@@ -31,7 +31,7 @@ enum SessionStatus: String {
 @main
 #endif
 @MainActor
-final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
+final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
     private static let checkServer = CommandLine.arguments.dropFirst().elementsEqual(["--check-server"])
 
     static func main() {
@@ -60,7 +60,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
 
     private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let menu = NSMenu()
+    private(set) var statusMenu: StatusMenu?
     var menuIcon: NSImage? { item.button?.image }
     private let settings: UserDefaults
     private(set) var about: NSWindow?
@@ -139,6 +139,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
     private let supervisor = ServerSupervisor()
     #if MENU_CHECK
+    func pressStatusItem() { item.button?.performClick(nil) }
     var checkedSupervisor: ServerSupervisor { supervisor }
     #endif
     private var eventBuffer = Data()
@@ -211,9 +212,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         item.button?.image = mark ?? NSImage(systemSymbolName: "book.closed", accessibilityDescription: "Mysterium")
         if showInDock { NSApp.setActivationPolicy(.regular) }
         item.button?.toolTip = "Mysterium"
-        menu.delegate = self
-        menu.autoenablesItems = false
-        item.menu = menu
+        if let button = item.button { statusMenu = StatusMenu(app: self, button: button) }
         signal(SIGPIPE, SIG_IGN)
         if CommandLine.arguments.dropFirst().elementsEqual(["--check-startup"]) {
             explainKeychain()
@@ -458,70 +457,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
                                      userInfo: [.announcement: session.rawValue, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
             }
         }
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        menu.removeAllItems()
-        func add(_ title: String, _ action: Selector? = nil, _ enabled: Bool = true) {
-            let row = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            if action == #selector(quit) { row.keyEquivalent = "q" }
-            row.target = self
-            row.isEnabled = action != nil && enabled
-        }
-        add("Show Mysterium", #selector(showOverview))
-        menu.addItem(.separator())
-        add("Server · " + state)
-        if needsKeychain {
-            menu.addItem(.separator())
-            add("About Mysterium", #selector(showAbout))
-            add("Quit Mysterium", #selector(quit))
-            return
-        }
-        if running {
-            add("AI Clients · " + connectionLabel)
-            add(session.rawValue)
-            menu.addItem(.separator())
-            if session.offersSignIn || signing {
-                add(signing ? "Finish Sign-In" : "Sign In to D&D Beyond…", #selector(login))
-            }
-            if hasSavedSession {
-                add(session == .unavailable ? "Retry Verification" : "Verify Session", #selector(verify), !busy)
-                add("Sign Out…", #selector(signOut), !busy)
-            }
-        }
-        menu.addItem(.separator())
-        add("Settings…", #selector(showSettings))
-        menu.items.last?.keyEquivalent = ","
-        add("AI Clients…", #selector(showClients))
-        add("Help", #selector(showHelp))
-        let quick = NSMenu()
-        quick.autoenablesItems = false
-        func shortcut(_ title: String, _ action: Selector, _ enabled: Bool = true) {
-            let row = quick.addItem(withTitle: title, action: action, keyEquivalent: "")
-            row.target = self
-            row.isEnabled = enabled
-        }
-        shortcut("Copy Codex / ChatGPT Configuration", #selector(codex))
-        shortcut("Copy Claude Desktop Configuration", #selector(claude))
-        quick.addItem(.separator())
-        shortcut("Streamable HTTP", #selector(toggleHTTP), canChangeServer)
-        quick.items.last?.state = http ? .on : .off
-        if http {
-            shortcut("Copy HTTP URL · \(port)", #selector(copyURL))
-            shortcut("Copy Bearer Token", #selector(copyToken))
-            shortcut("Rotate Bearer Token…", #selector(rotate), canChangeServer)
-            shortcut("Change Port…", #selector(changePort), canChangeServer)
-        }
-        quick.addItem(.separator())
-        shortcut("Show in Dock", #selector(toggleDock))
-        quick.items.last?.state = showInDock ? .on : .off
-        menu.addItem(withTitle: "Quick Actions", action: nil, keyEquivalent: "").submenu = quick
-        menu.addItem(.separator())
-        if !hasWorker { add("Start Server", #selector(start)) }
-        else { add("Stop Server", #selector(requestStop), canChangeServer) }
-        menu.addItem(.separator())
-        add("About Mysterium", #selector(showAbout))
-        add("Quit Mysterium", #selector(quit))
     }
 
     @discardableResult

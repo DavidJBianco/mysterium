@@ -65,6 +65,12 @@ preview the registration, then confirm **Configure**. Existing entries offer
 Open **Help** (⌘4) for setup and troubleshooting. You can also copy the stdio configuration
 or enable authenticated Streamable HTTP on loopback. Closing the window
 keeps the app running in the menu bar.
+
+Click the book icon to see server status, D&D Beyond verification and
+current client connections. **Quick Actions** includes session verification,
+sign-out, configuration copies, local HTTP, Dock and server controls.
+Choose **Show Mysterium** for details and recovery steps.
+
 Later launches start quietly and [check your saved session](DESKTOP.md#session-checks-and-recovery)
 once in the background. Chromium exits after the check if no client needs it.
 If a tool detects an expired session, sign in again, reconnect your client
