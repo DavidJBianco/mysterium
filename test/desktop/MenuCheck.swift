@@ -533,6 +533,16 @@ struct MenuCheck {
                 } else if stage == 3 && companion.window?.isVisible == true && duplicate?.isRunning == false {
                     precondition(duplicate?.terminationStatus == 0 && !companion.hasWorker)
                     stage = 4
+                    // Termination exits this disposable child. The parent checks its exit status.
+                    if mode == "locked" {
+                        settings.synchronize()
+                        board.releaseGlobally()
+                        companion.pressStatusItem()
+                        print("Verified locked launch, Command-W and stop confirmation. Quitting with Command-Q.")
+                        fflush(stdout)
+                        precondition(key(companion.statusMenu!.panel!, "q", 12))
+                        fatalError("Command-Q did not terminate the test companion")
+                    }
                     app.stop(nil)
                     app.postEvent(NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
                         timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)!, atStart: false)
@@ -714,7 +724,15 @@ extension MenuCheck {
             }
             return result
         }
-        let labels = walk(AXUIElementCreateApplication(getpid()), 0)
+        let app = AXUIElementCreateApplication(getpid())
+        // A nonactivating status panel can appear only under AXWindows.
+        var labels = walk(app, 0)
+        var value: CFTypeRef?
+        if NSApp.keyWindow?.title == "Mysterium Menu",
+           AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+           let windows = value as? [AXUIElement] {
+            labels += windows.flatMap { walk($0, 0) }
+        }
         if let target, let title {
             precondition(AXUIElementPerformAction(target, kAXPressAction as CFString) == .success)
             print("AXPress", title)
@@ -944,7 +962,10 @@ extension MenuCheck {
         try! render(popup, "menu-" + suffix)
         if checkAccessibility {
             precondition(popup.isVisible && popup.isKeyWindow)
-            await waitFor { menuAX().contains("1 connection") && menuAX().contains("Client activity") }
+            await waitFor {
+                let text = menuAX().joined(separator: " ")
+                return text.contains("1 connection") && text.contains("Client activity")
+            }
             _ = menuAX(press: "Quick Actions")
             await waitFor { menu.page.quick && menuAX().contains("Back to Mysterium menu") }
             _ = menuAX(press: "Back to Mysterium menu")
@@ -981,9 +1002,16 @@ extension MenuCheck {
             send(36)
             precondition(menu.page.quick)
         }
-        send(53)
-        send(53)
+        owner.pressStatusItem()
         precondition(menu.panel == nil)
+        owner.pressStatusItem()
+        precondition(!menu.page.quick)
+        precondition(key(menu.panel!, "", 53, modifiers: []))
+        precondition(menu.panel == nil)
+        owner.pressStatusItem()
+        menu.selection = .show
+        precondition(key(menu.panel!, "", 49, modifiers: []))
+        precondition(menu.panel == nil && owner.destination == .overview)
         owner.pressStatusItem()
         precondition(menu.panel != nil && !menu.page.quick)
         if checkAccessibility {
