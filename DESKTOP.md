@@ -13,6 +13,19 @@ the local server, D&D Beyond session and AI client connections separately.
 Zero connections is normal between sessions. This count cannot tell you
 which clients have saved a configuration.
 
+Click the menu bar icon to see these live statuses without opening Overview.
+Sign-in, **Finish Sign-In** and **Retry Verification** appear when needed.
+**Quick Actions** includes verification and sign-out for a saved session,
+configuration copies, local HTTP controls, **Show in Dock** and **Start Server**
+or **Stop Server…**. Signing out and stopping the server require confirmation.
+During initial setup, use **Show Mysterium** to review the Keychain explanation
+before accessing settings or client configuration.
+
+With the menu open, move with ↑ and ↓ or Tab and Shift-Tab. Press Return or
+Space to choose an action. Press → on **Quick Actions** to open it. Press ←
+or Escape to return, then Escape to dismiss the menu. Clicking outside closes
+it. ⌘, opens Settings and ⌘Q quits Mysterium.
+
 Use the sidebar to open **Overview** (⌘1), **Settings** (⌘2 or ⌘,),
 **AI Clients** (⌘3) or **Help** (⌘4). In a narrow window, the navigation
 menu beside the page title replaces the sidebar. Press Escape on a

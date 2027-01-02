@@ -217,7 +217,8 @@ struct Dashboard: View {
             Divider()
             CompanionStatusRow(title: "D&D Beyond", value: companion.session.rawValue, tone: sessionTone)
             Divider()
-            CompanionStatusRow(title: "AI Clients", value: companion.connectionLabel, tone: .neutral)
+            CompanionStatusRow(title: "AI Clients", value: companion.connectionLabel, tone: .neutral,
+                               detail: "Current connections only. Configured clients can be idle.")
         }.quietGroup()
         if !companion.hasWorker {
             Text(companion.failureHint ?? "Start the server to use Mysterium with your AI clients.")

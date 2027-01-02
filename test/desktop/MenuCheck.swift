@@ -95,14 +95,15 @@ struct MenuCheck {
             to: URL(fileURLWithPath: "bin/artwork/Mysterium-\(name).png"))
     }
 
-    @MainActor static func checkSessionActions(_ companion: Companion, _ menu: NSMenu,
+    @MainActor static func checkSessionActions(_ companion: Companion,
                                                _ panel: NSWindow, renderVerified: Bool, board: NSPasteboard) async {
         func checkMenu(signIn: Bool, signOut: Bool) {
-            companion.menuWillOpen(menu)
-            precondition((menu.item(withTitle: "Sign In to D&D Beyond…")?.isEnabled == true) == signIn)
-            precondition((menu.item(withTitle: "Sign Out…")?.isEnabled == true) == signOut)
-            let verify = companion.session == .unavailable ? "Retry Verification" : "Verify Session"
-            precondition((menu.item(withTitle: verify)?.isEnabled == true) == signOut)
+            let primary = StatusPage(companion, quick: false)
+            let quick = StatusPage(companion, quick: true)
+            precondition((primary[.login]?.enabled == true) == signIn)
+            precondition((quick[.signOut]?.enabled == true) == signOut)
+            precondition((quick[.verify]?.enabled == true) == signOut)
+            if companion.session == .unavailable { precondition(primary[.verify]?.urgent == true) }
         }
         checkMenu(signIn: true, signOut: false)
         // Simulate the worker finding a saved session. Our empty temporary
@@ -129,10 +130,9 @@ struct MenuCheck {
         companion.receive("signing")
         precondition(companion.signing && companion.busy)
         checkMenu(signIn: false, signOut: false)
-        precondition(menu.item(withTitle: "Finish Sign-In")?.isEnabled == true)
-        precondition(menu.item(withTitle: "Stop Server")?.isEnabled == false)
-        let quick = menu.item(withTitle: "Quick Actions")!.submenu!
-        precondition(quick.item(withTitle: "Streamable HTTP")?.isEnabled == false)
+        precondition(StatusPage(companion, quick: false)[.finish]?.enabled == true)
+        let quick = StatusPage(companion, quick: true)
+        precondition(quick[.stop]?.enabled == false && quick[.http]?.enabled == false)
         let before = companion.port
         companion.requestStop()
         companion.stop()
@@ -157,7 +157,7 @@ struct MenuCheck {
             try! render(panel, "verified")
             panel.close()
             companion.showWindow()
-            await checkPresentation(companion, menu, companion.window!, board)
+            await checkPresentation(companion, companion.window!, board)
         }
         companion.requestSignOut { false }
         precondition(companion.session == .verified)
@@ -328,7 +328,6 @@ struct MenuCheck {
             return
         }
         precondition(companion.claimInstance())
-        let menu = NSMenu()
         var stage = mode == "quiet" ? 0 : -1
         var duplicate: Process?
         app.applicationIconImage = NSImage(contentsOf: contents.appendingPathComponent("Resources/Mysterium.icns"))
@@ -339,16 +338,20 @@ struct MenuCheck {
             while stage < 4 {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard Date() < deadline else { fatalError("Companion lifecycle timed out at stage \(stage)") }
-                companion.menuWillOpen(menu)
-                let titles = menu.items.map(\.title)
+                let primary = StatusPage(companion, quick: false)
+                let quick = StatusPage(companion, quick: true)
                 if stage == -1 {
                     precondition(companion.needsKeychain && !companion.hasWorker)
                     precondition(companion.window?.isVisible == true)
-                    precondition(!titles.contains("Quick Actions") && !titles.contains("Settings…"))
+                    precondition(primary.commands.map(\.id) == [.show, .about, .quit])
+                    precondition(primary == quick && !primary.ready)
                     if mode == "first" {
                         precondition(Keychain.requests.isEmpty)
-                        precondition(menu.item(withTitle: "About Mysterium") != nil)
                         precondition(companion.destination == .overview)
+                        companion.pressStatusItem()
+                        let menu = companion.statusMenu!
+                        precondition(key(menu.panel!, ",", 43) && menu.panel != nil)
+                        precondition(key(menu.panel!, "", 53, modifiers: []))
                         _ = key(companion.window!, "2", 19)
                         _ = key(companion.window!, ",", 43)
                         _ = key(companion.window!, "3", 20)
@@ -381,19 +384,17 @@ struct MenuCheck {
                 } else if stage == -3 && companion.window?.isVisible == true && duplicate?.isRunning == false {
                     precondition(duplicate?.terminationStatus == 0 && Keychain.requests == [true])
                     stage = 0
-                } else if stage == 0 && titles.contains("Sign-in required") {
-                    precondition(titles.contains("AI Clients · 0 connections") && !titles.joined().contains("Browser"))
-                    precondition(titles.contains("Sign In to D&D Beyond…"))
-                    let quick = menu.item(withTitle: "Quick Actions")!.submenu!
-                    precondition(quick.item(withTitle: "Streamable HTTP")?.state == .off)
-                    let dock = quick.item(withTitle: "Show in Dock")!
-                    precondition(dock.state == (mode == "quiet" ? .on : .off))
+                } else if stage == 0 && companion.running && companion.session == .missing {
+                    precondition(primary.clients == "0 connections" && primary.service == "Sign-in required")
+                    precondition(primary.commands.map(\.id) == [.login, .show, .settings, .clients, .quick, .help, .about, .quit])
+                    precondition(primary[.login]?.urgent == true && quick[.http]?.checked == false)
+                    precondition(quick[.dock]?.checked == (mode == "quiet"))
                     if mode == "quiet" {
                         precondition(app.activationPolicy() == .regular)
-                        precondition(app.sendAction(dock.action!, to: dock.target, from: dock))
+                        choose(companion, .dock, quick: true)
                         precondition(!companion.showInDock && app.activationPolicy() == .accessory)
                     }
-                    precondition(quick.item(withTitle: "Browser Idle Timeout") == nil)
+                    precondition(!quick.commands.contains { $0.title.contains("Idle Timeout") })
                     precondition(companion.idleMinutes == (mode == "first" ? 10 : 15))
                     companion.setIdleMinutes(15)
                     companion.setIdleMinutes(0)
@@ -421,14 +422,13 @@ struct MenuCheck {
                         companion.window?.close()
                     }
                     precondition(companion.running && settings.bool(forKey: "didExplainKeychain"))
-                    let open = menu.item(withTitle: "Show Mysterium")!
-                    app.sendAction(open.action!, to: open.target, from: open)
+                    choose(companion, .show)
                     let panel = companion.window!
                     precondition(panel.title == "Mysterium")
                     precondition(panel.frame.height > 400, "Center the full window, not just the title bar")
                     _ = companion.applicationShouldHandleReopen(app, hasVisibleWindows: true)
                     precondition(companion.window === panel)
-                    await checkSessionActions(companion, menu, panel, renderVerified: mode == "first", board: board)
+                    await checkSessionActions(companion, panel, renderVerified: mode == "first", board: board)
                     if mode == "first" {
                         precondition(board.string(forType: .string) == nil)
                         companion.codex()
@@ -445,7 +445,7 @@ struct MenuCheck {
                         companion.copyToken()
                         companion.clearToken(revision: board.changeCount)
                         precondition(board.string(forType: .string) == nil)
-                        precondition(app.sendAction(dock.action!, to: dock.target, from: dock))
+                        choose(companion, .dock, quick: true)
                         precondition(companion.showInDock && settings.bool(forKey: "showInDock"))
                     }
                     if mode == "first", checkAccessibility {
@@ -457,7 +457,24 @@ struct MenuCheck {
                             _ = menuAX(press: "Allow local HTTP connections")
                             await waitFor { companion.http == enabled && companion.running && companion.session == .missing }
                             precondition(settings.bool(forKey: "http") == enabled)
-                            if enabled { try! render(panel, "http-dark") }
+                            if enabled {
+                                try! render(panel, "http-dark")
+                                companion.receive("verified")
+                                for mode in [Appearance.light, .dark] {
+                                    companion.setAppearance(mode)
+                                    companion.pressStatusItem()
+                                    let menu = companion.statusMenu!
+                                    menu.activate(menu.page[.quick]!)
+                                    menu.selection = nil
+                                    await waitFor { menuAX().contains("Change Port…") }
+                                    precondition(menu.page.commands.count == 12 && menu.panel!.frame.width == 284)
+                                    precondition(menu.panel!.screen!.visibleFrame.contains(menu.panel!.frame))
+                                    try! render(menu.panel!, "quick-http-" + mode.rawValue.lowercased())
+                                    menu.dismiss()
+                                }
+                                companion.receive("missing")
+                                companion.setAppearance(.dark)
+                            }
                         }
                         print("Verified HTTP switch persistence and worker restarts.")
                         companion.showOverview()
@@ -471,7 +488,7 @@ struct MenuCheck {
                     let useUI = checkAccessibility && mode == "first"
                     if useUI { try? await Task.sleep(for: .milliseconds(200)) }
                     stage = 2
-                    let stop = menu.item(withTitle: "Stop Server")!
+                    precondition(quick[.stop]?.enabled == true)
                     let unexpected = respond
                     var approvals = [false, true]
                     respond = { _, message, action in
@@ -498,7 +515,7 @@ struct MenuCheck {
                             _ = menuAX(press: "Stop Server")
                             await waitFor { approvals.count == count }
                         } else {
-                            precondition(app.sendAction(stop.action!, to: stop.target, from: stop))
+                            choose(companion, .stop, quick: true)
                         }
                         precondition(approvals.count == count)
                         if count == 1 { precondition(companion.running) }
@@ -506,8 +523,8 @@ struct MenuCheck {
                     companion.window?.close()
                     inspectAlert = nil
                     respond = unexpected
-                } else if stage == 2 && titles.contains("Start Server") {
-                    precondition(!titles.contains("Sign Out…") && !titles.contains("Verify Session"))
+                } else if stage == 2 && quick[.start] != nil {
+                    precondition(quick[.signOut] == nil && quick[.verify] == nil && primary.service == "Not checked")
                     companion.verify()
                     companion.requestSignOut { fatalError("Asked to sign out with no worker") }
                     // Stopping the worker must not release the app lock.
@@ -559,6 +576,9 @@ extension MenuCheck {
         menu.toggleHTTP()
         await ready()
         precondition(menu.http && settings.bool(forKey: "http"))
+        let quick = StatusPage(menu, quick: true)
+        precondition(quick[.http]?.checked == true && quick[.url]?.title.contains(String(ports[0])) == true)
+        precondition(quick[.token] != nil && quick[.rotate]?.enabled == true && quick[.port]?.enabled == true)
         try! await checkReviews(menu)
         await checkpoint("enabled")
         let previous = owner.generation!
@@ -577,6 +597,8 @@ extension MenuCheck {
         await waitFor { !menu.hasWorker }
         precondition(!menu.running && menu.clients == 0 && menu.state.contains("Start failed"))
         precondition(menu.failureHint?.contains("port") == true)
+        let failure = StatusPage(menu, quick: false)
+        precondition(failure.failed && failure[.start]?.urgent == true)
         await checkpoint("conflict")
         menu.start()
         await ready()
@@ -897,13 +919,91 @@ extension MenuCheck {
         print("Verified all setup titles, cancellation, stale preflight, Configure and Remove with file checks", suffix)
     }
 
-    @MainActor static func checkPresentation(_ owner: Companion, _ menu: NSMenu, _ panel: NSWindow, _ board: NSPasteboard) async {
-        func pause() async { try? await Task.sleep(for: .milliseconds(130)) }
-        func choose(_ name: String) {
-            owner.menuWillOpen(menu)
-            let item = menu.item(withTitle: name)!
-            precondition(item.isEnabled && NSApp.sendAction(item.action!, to: item.target, from: item))
+    @MainActor static func choose(_ owner: Companion, _ id: StatusCommand.ID, quick: Bool = false) {
+        owner.pressStatusItem()
+        let menu = owner.statusMenu!
+        precondition(menu.panel != nil && !menu.page.quick)
+        if quick { menu.activate(menu.page[.quick]!) }
+        let row = menu.page[id]!
+        precondition(row.enabled)
+        menu.activate(row)
+        precondition(menu.panel == nil)
+    }
+
+    @MainActor static func checkStatusMenu(_ owner: Companion, _ suffix: String) async {
+        let menu = owner.statusMenu!
+        owner.receive("clients 1")
+        owner.pressStatusItem()
+        let popup = menu.panel!
+        func pause() async { try? await Task.sleep(for: .milliseconds(140)) }
+        await pause()
+        precondition(menu.page.commands.map(\.id) == [.show, .settings, .clients, .quick, .help, .about, .quit])
+        precondition(menu.page.clients == "1 connection" && menu.page.service == "Verified")
+        precondition(popup.frame.width == 284 && popup.frame.height >= 350)
+        let height = popup.frame.height
+        try! render(popup, "menu-" + suffix)
+        if checkAccessibility {
+            precondition(popup.isVisible && popup.isKeyWindow)
+            await waitFor { menuAX().contains("1 connection") && menuAX().contains("Client activity") }
+            _ = menuAX(press: "Quick Actions")
+            await waitFor { menu.page.quick && menuAX().contains("Back to Mysterium menu") }
+            _ = menuAX(press: "Back to Mysterium menu")
+            await waitFor { menu.selection == .quick && !menu.page.quick }
+            menu.selection = nil
         }
+        owner.receive("clients 0")
+        owner.receive("missing")
+        await pause()
+        precondition(menu.page.clients == "0 connections" && menu.page[.login]?.urgent == true)
+        precondition(popup.frame.height == height + 29)
+        try! render(popup, "attention-" + suffix)
+        let stale = menu.page[.login]!
+        owner.receive("verified")
+        menu.activate(stale)
+        await pause()
+        precondition(menu.panel === popup && menu.page[.login] == nil && popup.frame.height == height)
+        func send(_ code: UInt16) { precondition(key(popup, "", code, modifiers: [])) }
+        menu.selection = nil
+        precondition(key(popup, "", 48, modifiers: [.shift]) && menu.selection == .quit)
+        send(48)
+        precondition(menu.selection == .show)
+        for _ in 0..<3 { send(125) }
+        precondition(menu.selection == .quick)
+        send(124)
+        await pause()
+        precondition(menu.page.quick && menu.selection == .verify)
+        menu.selection = nil
+        precondition(menu.page[.stop]?.title == "Stop Server…")
+        try! render(popup, "quick-" + suffix)
+        for back: UInt16 in [123, 53] {
+            send(back)
+            precondition(menu.selection == .quick && !menu.page.quick)
+            send(36)
+            precondition(menu.page.quick)
+        }
+        send(53)
+        send(53)
+        precondition(menu.panel == nil)
+        owner.pressStatusItem()
+        precondition(menu.panel != nil && !menu.page.quick)
+        if checkAccessibility {
+            let outside = NSEvent.mouseEvent(with: .otherMouseDown, location: NSPoint(x: 0, y: 0),
+                modifierFlags: [], timestamp: 0, windowNumber: owner.window!.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+            NSApp.sendEvent(outside)
+            precondition(menu.panel == nil)
+            print("Verified status panel AX activation, back focus and outside mouse dismissal", suffix)
+            owner.pressStatusItem()
+        }
+        precondition(key(menu.panel!, ",", 43))
+        precondition(menu.panel == nil && owner.destination == .settings)
+        owner.showOverview()
+        await pause()
+        print("Verified status item, live updates, stale action, arrows, Return, Escape and Command-comma", suffix)
+    }
+
+    @MainActor static func checkPresentation(_ owner: Companion, _ panel: NSWindow, _ board: NSPasteboard) async {
+        func pause() async { try? await Task.sleep(for: .milliseconds(130)) }
         // Start a read-only check, leave the page and ensure no response leaks into another view.
         owner.navigate(.clients)
         precondition(owner.inspecting)
@@ -922,28 +1022,9 @@ extension MenuCheck {
         for mode in [Appearance.light, .dark] {
             let suffix = mode.rawValue.lowercased()
             owner.setAppearance(mode)
-            choose("Show Mysterium")
+            choose(owner, .show)
             await pause()
-            if preview {
-                menu.autoenablesItems = false
-                owner.menuWillOpen(menu)
-                let finish: @MainActor @Sendable () -> Void = {
-                    defer { menu.cancelTracking() }
-                    let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
-                    for info in windows ?? [] where info[kCGWindowOwnerPID as String] as? Int32 == getpid() {
-                        guard let id = info[kCGWindowNumber as String] as? Int,
-                              let bounds = info[kCGWindowBounds as String] as? [String: Double],
-                              (bounds["Height"] ?? 0) > 180, id != panel.windowNumber else { continue }
-                        try! capture(id, "menu-" + suffix)
-                    }
-                }
-                let close = Timer(fire: Date().addingTimeInterval(0.6), interval: 0, repeats: false) { _ in
-                    MainActor.assumeIsolated { finish() }
-                }
-                RunLoop.main.add(close, forMode: .eventTracking)
-                RunLoop.main.add(close, forMode: .common)
-                menu.popUp(positioning: nil, at: NSPoint(x: 250, y: 660), in: nil)
-            }
+            await checkStatusMenu(owner, suffix)
             // Interactive AX checks require an accessible foreground window.
             // Keep headless installer runs independent of the desktop session.
             if checkAccessibility {
@@ -984,7 +1065,7 @@ extension MenuCheck {
             await pause()
             precondition(owner.destination == .overview)
             if checkAccessibility { _ = menuAX(press: "AI Clients") }
-            else { choose("AI Clients…") }
+            else { choose(owner, .clients) }
             await pause()
             precondition(owner.destination == .clients)
             await waitFor { !owner.inspecting }
@@ -1044,7 +1125,7 @@ extension MenuCheck {
                 try! render(panel, "details-" + suffix)
                 _ = menuAX(press: "About Mysterium")
                 await waitFor { owner.about != nil }
-            } else { choose("About Mysterium") }
+            } else { choose(owner, .about) }
             await pause()
             let about = owner.about!
             precondition(about.isVisible)
@@ -1070,7 +1151,7 @@ extension MenuCheck {
             about.close()
             precondition(owner.about == nil && owner.window === panel)
             owner.selectClient(.codex)
-            choose("Show Mysterium")
+            choose(owner, .show)
             owner.receive("signing")
             await pause()
             precondition(!owner.canChangeServer)
@@ -1107,12 +1188,12 @@ extension MenuCheck {
                 }
             }
             precondition(key(panel, "\u{1b}", 53, modifiers: []) && owner.destination == .overview)
-            choose("Settings…")
+            choose(owner, .settings)
             precondition(owner.destination == .settings)
             panel.setContentSize(Companion.dashboardSize)
             await pause()
             precondition(owner.destination == .settings && panel.contentLayoutRect.size == Companion.dashboardSize)
-            choose("Show Mysterium")
+            choose(owner, .show)
         }
         if checkAccessibility { print("Verified registration and About accessibility in both appearances.") }
         print("Verified wide and narrow navigation, native Cancel, Command-1/2/3/4, Command-comma, Escape and appearance.")
