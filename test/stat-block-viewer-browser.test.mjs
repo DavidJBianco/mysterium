@@ -216,7 +216,7 @@ test("narrow toolbars reflow, respect dark host colors and retain keyboard contr
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 400, height: 780 } });
-  const frame = await openViewer(page);
+  const frame = await openViewer(page, statBlock, ":root { font-size: 16px; }");
   const theme = variables => page.evaluate(variables => document.querySelector("#viewer").contentWindow.postMessage({
     jsonrpc: "2.0", method: "ui/notifications/host-context-changed",
     params: { theme: "dark", ...(variables && { styles: { variables } }) },
@@ -231,7 +231,19 @@ test("narrow toolbars reflow, respect dark host colors and retain keyboard contr
   await frame.locator("#zoom-in:focus-visible").waitFor({ timeout: 2000 });
   await page.keyboard.press("Enter");
   assert.equal(await frame.locator("#zoom-level").textContent(), "110%");
-  await theme({ "--color-background-primary": "#18152d" });
+  await theme({ "--color-background-primary": "#18152d", "--font-sans": "monospace" });
   await frame.locator("html[style*='--color-background-primary']").waitFor({ timeout: 2000 });
   assert.equal(await toolbar.evaluate(el => getComputedStyle(el).backgroundColor), "rgb(24, 21, 45)");
+  // A wider host font used to push fullscreen onto a third row.
+  const layout = await toolbar.evaluate(el => {
+    const buttons = [...el.querySelectorAll("button")];
+    return {
+      font: getComputedStyle(buttons[0]).fontFamily,
+      rows: new Set(buttons.map(button => button.offsetTop)).size,
+      fits: el.scrollWidth <= el.clientWidth && el.clientHeight <= 90,
+      usable: buttons.every(button => button.clientWidth >= button.scrollWidth &&
+        button.offsetWidth >= 32 && button.offsetHeight >= 32),
+    };
+  });
+  assert.deepEqual(layout, { font: "monospace", rows: 2, fits: true, usable: true });
 });
