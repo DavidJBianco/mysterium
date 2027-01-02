@@ -3,6 +3,21 @@ import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 
+test("Artificium dependencies use locked release assets with the expected build and runtime scopes", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const { packages } = JSON.parse(await readFile(new URL("../package-lock.json", import.meta.url), "utf8"));
+  for (const kind of ["build", "desktop", "server", "clients"]) {
+    const name = "artificium-" + kind;
+    const dev = kind === "build" || kind === "desktop";
+    const entry = packages["node_modules/" + name];
+    const url = `https://github.com/DavidJBianco/Artificium/releases/download/${entry.version}/${name}-${entry.version}.tgz`;
+    assert.equal(manifest[dev ? "devDependencies" : "dependencies"][name], url);
+    assert.equal(entry.resolved, url);
+    assert.equal(Boolean(entry.dev), dev);
+    assert.match(entry.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/);
+  }
+});
+
 test("offline safeguard: GitHub workflows cannot invoke authenticated tests", async () => {
   const workflowDirectory = new URL("../.github/workflows/", import.meta.url);
   const files = await readdir(workflowDirectory);
@@ -39,10 +54,20 @@ test("release assets exclude the unsupported npm archive", async () => {
   }
 });
 
+test("CI exercises the minimum engine, both Node lines and both macOS installers", async () => {
+  const ci = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  assert.match(ci, /node-version: 22\.13\.0[\s\S]+make test-clean-install/);
+  const cold = await readFile(new URL("./clean-install.sh", import.meta.url), "utf8");
+  assert.match(cold, /npm_config_cache=.*npm_config_engine_strict=true[\s\S]+make deps[\s\S]+make test-compat/);
+  assert.match(ci, /node: 22\b[\s\S]+node: 24\b[\s\S]+node-version: \$\{\{ matrix.node \}\}[\s\S]+make test-core/);
+  assert.match(ci, /os: macos-15[\s\S]+os: macos-26[\s\S]+runs-on: \$\{\{ matrix.os \}\}/);
+});
+
 test("CI and release verify the installed app and never publish container images", async () => {
   for (const name of ["ci", "release"]) {
     const workflow = await readFile(new URL('../.github/workflows/' + name + '.yml', import.meta.url), "utf8");
-    assert.match(workflow, /runs-on: macos-15[\s\S]+make desktop-dmg/);
+    assert.ok(workflow.includes(name === "ci" ? "runs-on: ${{ matrix.os }}" : "runs-on: macos-15"));
+    assert.match(workflow, /make desktop-dmg/);
     assert.match(workflow, /shasum -a 256 -c Mysterium\.dmg\.sha256/);
     assert.doesNotMatch(workflow, /docker|ghcr\.io|packages: write|Host Auth Helper|cmd\/mysterium-auth|make test-helper/i);
   }

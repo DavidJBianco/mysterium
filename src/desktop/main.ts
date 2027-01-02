@@ -1,4 +1,5 @@
 import { lstat, rm } from "node:fs/promises";
+import { connect } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,7 +15,7 @@ function validMinutes(minutes: number) {
 }
 
 // This startup line comes from the native launcher, never from MCP. Keep the
-// schema and SDK modules unloaded while the companion has no clients.
+// schema and SDK modules unloaded until a client or HTTP listener needs them.
 function startup(line: string) {
   const config = JSON.parse(line) as { key: string; idleMinutes?: number; http?: { port: number; token: string } };
   if (typeof config?.key !== "string") throw new Error("Missing companion key.");
@@ -23,6 +24,36 @@ function startup(line: string) {
   if (http !== undefined && (!Number.isInteger(http.port) || http.port < 1024 || http.port > 65535 ||
       typeof http.token !== "string" || http.token.length < 32)) throw new Error("Invalid local HTTP settings.");
   return config;
+}
+
+// The previous menu may have died while its child is still draining. Refuse
+// takeover unless the same socket is stale in our private, locked directory.
+async function removeStaleSocket(path: string) {
+  const previous = await lstat(path).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!previous) return;
+  if (!previous.isSocket() || previous.uid !== process.getuid?.()) throw new Error("Unsafe endpoint.");
+  const stale = await new Promise<boolean>((resolve, reject) => {
+    const probe = connect(path);
+    const occupied = () => {
+      probe.destroy();
+      reject(new Error("Companion endpoint still in use."));
+    };
+    probe.setTimeout(1000, occupied);
+    probe.once("connect", occupied);
+    probe.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") resolve(false);
+      else if (error.code === "ECONNREFUSED") resolve(true);
+      else reject(error);
+    });
+  });
+  if (!stale) return;
+  const current = await lstat(path);
+  if (!current.isSocket() || current.dev !== previous.dev || current.ino !== previous.ino) {
+    throw new Error("Endpoint changed.");
+  }
+  await rm(path);
 }
 
 // The app owns this private control pipe. No MCP client can send commands here.
@@ -34,11 +65,7 @@ async function main() {
   await privateDirectory(directory);
   const store = sessionStore(directory, Buffer.from(config.key, "base64"));
   const socket = join(directory, "mcp.sock");
-  // The companion holds the per-user process lock for the child's lifetime.
-  const previous = await lstat(socket).catch(error => {
-    if (error.code !== "ENOENT") throw error;
-  });
-  if (previous?.isSocket()) await rm(socket);
+  await removeStaleSocket(socket);
   const notify = (event: string) => process.stdout.write(event + "\n");
   const browser = new BrowserWorker(config.key, (config.idleMinutes ?? defaultIdleMinutes) * 60_000, notify, report);
   let busy = false;
@@ -52,11 +79,14 @@ async function main() {
     socket, http: config.http, client: () => browser.client(),
     count: clients => notify("clients " + clients),
   });
-  const shutdown = () => {
-    server.close();
+  let stopping = false;
+  function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    const closing = server.close();
     browser.close();
-    process.exit(0);
-  };
+    void closing.then(() => process.exit(0), () => process.exit(1));
+  }
   process.once("SIGTERM", () => void shutdown());
   process.once("SIGINT", () => void shutdown());
   notify("ready");
@@ -64,6 +94,7 @@ async function main() {
     error instanceof AuthenticationRequiredError ? "expired" : "missing"));
   let signing = false;
   async function handle(command: string) {
+    if (stopping) return;
     if (command.startsWith("timeout ")) {
       const minutes = Number(command.slice(8));
       if (validMinutes(minutes)) browser.setIdleMs(minutes * 60_000);
@@ -82,14 +113,18 @@ async function main() {
       if (command === "login" || command === "login-chrome" || command === "login-user-chrome") {
         notify("opening");
         signing = true;
-        await browser.login(command);
-        server.disconnect();
-        browser.close();
+        // Cancellation and failed verification leave existing readers intact.
+        const sealed = await browser.login(command);
+        await server.changeAccount(() => {
+          browser.close();
+          return store.commit(sealed);
+        });
         notify("verified");
       } else if (command === "forget") {
-        await store.forget();
-        server.disconnect();
-        browser.close();
+        await server.changeAccount(() => {
+          browser.close();
+          return store.forget();
+        });
         notify("missing");
       } else if (command === "verify") {
         notify("checking");

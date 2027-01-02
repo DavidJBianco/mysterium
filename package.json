@@ -1,7 +1,7 @@
 {
   "name": "mysterium",
-  "version": "2.0.0-alpha.1",
-  "macOSBuild": 2,
+  "version": "2.0.0-rc.1",
+  "macOSBuild": 3,
   "license": "MIT",
   "description": "Local MCP server and macOS companion for authenticated D&D Beyond content",
   "type": "module",
@@ -22,15 +22,24 @@
     "test:live": "node --test --test-concurrency=1 test/live/live-read.test.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/ext-apps": "^1.7.5",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/core": "2.4.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "artificium-clients": "https://github.com/DavidJBianco/Artificium/releases/download/0.2.0-rc.1/artificium-clients-0.2.0-rc.1.tgz",
+    "artificium-server": "https://github.com/DavidJBianco/Artificium/releases/download/0.2.0-rc.1/artificium-server-0.2.0-rc.1.tgz",
     "playwright": "^1.49.0",
-    "zod": "^4.4.3"
+    "zod": "4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@types/node": "^25.3.0",
     "@typescript-eslint/eslint-plugin": "^8.56.0",
     "@typescript-eslint/parser": "^8.56.0",
+    "ajv": "8.18.0",
+    "artificium-build": "https://github.com/DavidJBianco/Artificium/releases/download/0.2.0-rc.1/artificium-build-0.2.0-rc.1.tgz",
+    "artificium-desktop": "https://github.com/DavidJBianco/Artificium/releases/download/0.2.0-rc.1/artificium-desktop-0.2.0-rc.1.tgz",
     "eslint": "^10.0.1",
     "html2canvas": "^1.4.1",
     "pdfjs-dist": "6.2.108",

@@ -7,7 +7,7 @@ import { DesktopBrowser } from "./browser.js";
 export async function acceptLogin(store, bytes, check) {
     const state = validateStorageState(bytes);
     await check(state);
-    await store.save(bytes);
+    return store.seal(bytes);
 }
 async function verify(session) {
     const browser = new DesktopBrowser({ load: async () => session });
@@ -56,6 +56,6 @@ async function capture(command, ready) {
 }
 export async function signIn(store, command, ready) {
     const bytes = await capture(command, ready);
-    await acceptLogin(store, bytes, verify);
+    return acceptLogin(store, bytes, verify);
 }
 //# sourceMappingURL=login.js.map

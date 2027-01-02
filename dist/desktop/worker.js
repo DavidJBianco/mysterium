@@ -9,7 +9,7 @@ function send(message) {
     if (process.connected)
         process.send?.(message);
 }
-export function runWorker(create = (store, idleMs, activity) => new DesktopBrowser(store, idleMs, undefined, undefined, activity)) {
+export function runWorker(create = (store, idleMs, activity) => new DesktopBrowser(store, idleMs, undefined, undefined, activity), login = signIn) {
     process.umask(0o077);
     const clients = new Map();
     let browser;
@@ -20,7 +20,7 @@ export function runWorker(create = (store, idleMs, activity) => new DesktopBrows
             case "verify": return browser.checkSaved();
             case "login":
                 try {
-                    await signIn(store, job.command, confirm => {
+                    return await login(store, job.command, confirm => {
                         finish = confirm;
                         send({ kind: "signing" });
                     });
@@ -28,7 +28,6 @@ export function runWorker(create = (store, idleMs, activity) => new DesktopBrows
                 finally {
                     finish = undefined;
                 }
-                return;
             case "tool": {
                 let scope = clients.get(job.client);
                 if (!scope) {

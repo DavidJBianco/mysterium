@@ -6,6 +6,12 @@
   --red-dark: #541313;
 }
 #zoom-level { min-width: 46px; text-align: center; color: var(--viewer-muted); font-size: 13px; }
+/* Reserve more room for labels when a narrow host uses a wider font. */
+@media (max-width: 440px) {
+  #zoom-level { min-width: 40px; }
+  .viewer-controls { font-size: .8125rem; column-gap: 3px; }
+  .viewer-controls button { padding-inline: 2px; }
+}
 .candidate-list { display: grid; gap: 10px; max-width: 760px; margin: 0 auto; }
 .candidate-list h2 { margin: 0 0 8px; }
 .candidate { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px; border: 1px solid var(--viewer-border); border-radius: 8px; background: var(--viewer-toolbar); }

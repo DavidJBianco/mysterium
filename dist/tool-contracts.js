@@ -252,7 +252,7 @@ const sourcebookSearchResultSchema = z.object({
     url: z.string(),
     bookSlug: nullableString,
     access: searchAccessSchema,
-    sources: z.tuple([]),
+    sources: z.array(z.never()).max(0),
 }).strict();
 export const searchEnvelopeSchema = z.object({
     query: z.string(),
@@ -391,7 +391,7 @@ const statBlockNotFoundSchema = z.object({
     query: z.string(),
     normalizedQuery: z.string(),
     legacy: legacyFilterSchema,
-    candidates: z.tuple([]),
+    candidates: z.array(z.never()).max(0),
 }).strict();
 const statBlockResolvedSchema = z.object({
     kind: z.literal("resolved"),

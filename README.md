@@ -43,7 +43,7 @@ extends it with tools for play and campaign preparation.
 
 ## Install on macOS
 
-The [first desktop alpha](releases/v2.0.0-alpha.1.md) is for testing on
+The [first desktop release candidate](releases/v2.0.0-rc.1.md) is for testing on
 Apple Silicon Macs with macOS 15 or later. For the stable Docker release,
 see [v1.2.0](https://github.com/DavidJBianco/mysterium/releases/tag/v1.2.0).
 
@@ -56,19 +56,30 @@ may block downloaded copies. For a source build see [build and test](DESKTOP.md#
 
 The app runs in the menu bar. It bundles Node, Playwright and Chromium. On first launch,
 choose **Continue** after reviewing the Keychain explanation. If sign-in is
-required, choose **Sign In…**, complete the login in a temporary Chrome or
+required, choose **Sign In to D&D Beyond…**, complete the login in a temporary Chrome or
 bundled browser profile and select **Finish Sign-In**.
-Copy your local stdio configuration or enable authenticated Streamable HTTP
-on loopback. Closing the window keeps the app running in the menu bar.
+Choose [**AI Clients**](DESKTOP.md#connect-an-ai-client) (⌘3) for Codex, Claude
+Desktop or a Claude Code project. Choose **Configure Automatically…** to
+preview the registration, then confirm **Configure**. Existing entries offer
+**Review Changes…** or **Review Removal…** with separate confirmation.
+Open **Help** (⌘4) for setup and troubleshooting. You can also copy the stdio configuration
+or enable authenticated Streamable HTTP on loopback. Closing the window
+keeps the app running in the menu bar.
+
+Click the book icon to see server status, D&D Beyond verification and
+current client connections. **Quick Actions** includes session verification,
+sign-out, configuration copies, local HTTP, Dock and server controls.
+Choose **Show Mysterium** for details and recovery steps.
+
 Later launches start quietly and [check your saved session](DESKTOP.md#session-checks-and-recovery)
 once in the background. Chromium exits after the check if no client needs it.
 If a tool detects an expired session, sign in again, reconnect your client
 and retry. If verification is unavailable, check your connection and choose
-**Retry**. Reopening the app brings its window forward, even if you launch
+**Retry Verification**. Reopening the app brings its window forward, even if you launch
 another copy from a different folder.
 
 Multiple clients can use the same account concurrently. Each has a separate
-browser context. **Settings → Browser Idle Timeout** defaults to 10 minutes.
+browser context. **Settings → Advanced → Browser Idle Timeout** defaults to 10 minutes.
 When the last context closes, Chromium and the Playwright worker exit.
 The next browser request starts them again over the same MCP connection.
 The app saves an encrypted session under
@@ -78,11 +89,13 @@ the desktop login and disconnect Mysterium clients. Your browser stays signed in
 
 ## Connect your AI client
 
-Use the menu or window to copy the client configuration. Merge the Mysterium
+Use **Quick Actions** in the menu or **AI Clients → Manual setup** in the window to copy the client configuration. Merge the Mysterium
 entry into your client settings, preserve the other servers and restart the
 client. Keep Mysterium running. The default stdio command is
 `/Applications/Mysterium.app/Contents/MacOS/mysterium`. See
 [connection options](DESKTOP.md#connect-an-ai-client) for local HTTP.
+Use session-based HTTP or stdio so the client can reuse its private page and
+viewer handles. Reconnect after replacing or removing a desktop login.
 
 If upgrading from a Docker release, replace the old client entry and sign in
 through the app. The app leaves previous volumes untouched. Never copy
@@ -208,11 +221,15 @@ independent MCP image content block when an image is available.
 
 ## Development and verification
 
-Use Node.js 22.12 or newer and Make. Run `make deps` and
+Use Node.js 24 or Node.js 22.13+ on the 22.x line and Make. Run `make deps` and
 `npx playwright install chromium` before running `make test`. The suite
 runs offline and never reads a saved D&D Beyond session. On Apple Silicon,
 `make desktop-dmg` also requires Go and the Xcode command line tools to
 build and verify the [macOS installer](DESKTOP.md#build-and-test).
+Use `make test-compat` for desktop protocols without Chromium or
+`make test-stress` for repeated synthetic load and recovery. The
+[local upgrade and rollback checks](DESKTOP.md#build-and-test) use a
+trusted previous disk image and disposable settings.
 
 For standalone development, `make run` builds the server and viewers and
 starts MCP over stdio. You can also run `make build` once and launch

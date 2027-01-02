@@ -15,25 +15,32 @@ export function sessionStore(directory, key) {
     if (key.length !== 32)
         throw new Error("Invalid companion key.");
     const file = join(directory, "session.v1.enc");
+    function open(data) {
+        const decipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
+        decipher.setAuthTag(data.subarray(12, 28));
+        const bytes = Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]);
+        return validateStorageState(bytes);
+    }
     return {
         async load() {
             const info = await lstat(file);
             if (!info.isFile() || info.size > MAX_SESSION_BYTES + 28)
                 throw new Error("Invalid session.");
-            const data = await readFile(file);
-            const decipher = createDecipheriv("aes-256-gcm", key, data.subarray(0, 12));
-            decipher.setAuthTag(data.subarray(12, 28));
-            const bytes = Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]);
-            return validateStorageState(bytes);
+            return open(await readFile(file));
         },
-        async save(bytes) {
+        seal(bytes) {
             validateStorageState(bytes);
             const nonce = randomBytes(12);
             const cipher = createCipheriv("aes-256-gcm", key, nonce);
             const encrypted = Buffer.concat([cipher.update(bytes), cipher.final()]);
+            return Buffer.concat([nonce, cipher.getAuthTag(), encrypted]);
+        },
+        async commit(sealed) {
+            // Authenticate the worker reply before replacing the existing file.
+            open(sealed);
             const candidate = join(directory, randomUUID() + ".enc");
             try {
-                await writeFile(candidate, Buffer.concat([nonce, cipher.getAuthTag(), encrypted]), { flag: "wx", mode: 0o600 });
+                await writeFile(candidate, sealed, { flag: "wx", mode: 0o600 });
                 await rename(candidate, file);
             }
             finally {

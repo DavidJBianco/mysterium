@@ -64,3 +64,15 @@ test("the obsolete make test-all target is removed", () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /No rule to make target/);
 });
+
+test("local migration checks stay offline and separate from the default suite", () => {
+  for (const target of ["test-upgrade", "test-rollback", "test-stress", "test-compat"]) {
+    const result = dryRun(target);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /test:live|MYSTERIUM_LIVE|test-release/);
+    if (target === "test-stress") assert.match(result.stdout, /MYSTERIUM_STRESS=1/);
+    else if (target === "test-compat") assert.match(result.stdout, /transport-browser.*client-setup-browser/);
+    else assert.ok(result.stdout.includes("node test/desktop/transition.mjs " + target));
+  }
+  assert.doesNotMatch(dryRun("test").stdout, /transition\.mjs|MYSTERIUM_STRESS/);
+});

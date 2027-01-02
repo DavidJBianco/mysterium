@@ -50,7 +50,10 @@ test("only verified state replaces the encrypted desktop session", async t => {
   const key = randomBytes(32);
   const store = sessionStore(directory, key);
   const bytes = Buffer.from(JSON.stringify(synthetic));
-  await acceptLogin(store, bytes, async state => assert.deepEqual(state, synthetic));
+  const sealed = await acceptLogin(store, bytes, async state => assert.deepEqual(state, synthetic));
+  assert.equal(sealed.includes("example-only"), false);
+  await store.commit(sealed);
+  await assert.rejects(store.commit(Buffer.alloc(40)));
   const file = join(directory, "session.v1.enc");
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   const encrypted = await readFile(file);
@@ -160,12 +163,13 @@ test("a failed launch and an expired session release the browser and allow a ret
 
 function status(url, headers, method = "POST", chunk) {
   return new Promise((resolve, reject) => {
-    const req = request(url, { method, headers }, res => {
+    const req = request(url, { method, headers: { "content-type": "application/json", ...headers } }, res => {
       res.resume();
       resolve(res.statusCode);
     });
     req.on("error", reject);
     if (chunk) req.write(chunk);
+    else if (method === "POST") req.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
     req.end();
   });
 }
@@ -185,7 +189,7 @@ test("local HTTP rejects invalid hosts, origins, bearer credentials and sessions
   assert.equal(await status(url, { ...auth, "mcp-session-id": "unknown" }), 404);
   assert.equal(await status(url + "/other", auth), 404);
   assert.equal(await status(url, auth, "PUT"), 405);
-  assert.equal(await status(url, { ...auth, "content-length": 2000000 }), 413);
+  assert.equal(await status(url, { ...auth, "content-length": 1048577 }, "POST", Buffer.alloc(1048577)), 413);
   assert.equal(await status(url, auth, "POST", "invalid"), 400);
   assert.equal(await status(url, auth, "POST", Buffer.alloc(1048577)), 413);
 });
@@ -197,7 +201,8 @@ test("stdio and HTTP keep independent pages and connections across worker restar
   const key = randomBytes(32);
   const directory = join(home, ".config", "mysterium", "desktop");
   await privateDirectory(directory);
-  await sessionStore(directory, key).save(Buffer.from(JSON.stringify(synthetic)));
+  const store = sessionStore(directory, key);
+  await store.commit(store.seal(Buffer.from(JSON.stringify(synthetic))));
   const token = randomBytes(32).toString("base64");
   const children = [], reports = [], activity = [];
   const pool = new BrowserWorker(key.toString("base64"), 60000,
@@ -288,6 +293,42 @@ test("stdio and HTTP keep independent pages and connections across worker restar
   await a.terminateSession();
   assert.equal(await status(url, { authorization: "Bearer " + token, "mcp-session-id": previous }), 404);
   assert.equal(await read(clients[2]), paths[2]);
+
+  await assert.rejects(pool.login("cancel"), /Cancelled/);
+  assert.equal(await read(clients[2]), paths[2]);
+  const sealed = await pool.login("login");
+  assert.equal(sealed.includes("replacement-only"), false);
+  assert.deepEqual(await store.load(), synthetic);
+  const oldSession = b.sessionId;
+  const held = Promise.withResolvers(), queued = Promise.withResolvers();
+  children[3].child.on("message", message => {
+    if (message.kind === "held-read") held.resolve();
+    if (message.kind === "queued-read") queued.resolve();
+  });
+  const pendingRead = path => assert.rejects(clients[2].callTool({
+    name: "mysterium_read_page", arguments: { url: "https://www.dndbeyond.com/" + path },
+  }));
+  const first = pendingRead("held-read");
+  await held.promise;
+  const second = pendingRead("queued-read");
+  await queued.promise;
+  await service.changeAccount(() => {
+    pool.close();
+    return store.commit(sealed);
+  });
+  await Promise.all([first, second, children[3].exit]);
+  assert.equal((await store.load()).cookies[0].value, "replacement-only");
+  assert.equal(await status(url, { authorization: "Bearer " + token, "mcp-session-id": oldSession }), 404);
+  const fresh = new Client({ name: "reconnect", version: "1" });
+  clients.push(fresh);
+  await fresh.connect(http());
+  assert.equal(await read(fresh, paths[0]), paths[0]);
+  await service.changeAccount(() => {
+    pool.close();
+    return store.forget();
+  });
+  await children[4].exit;
+  await assert.rejects(store.load(), { code: "ENOENT" });
 });
 
 test("the real context check distinguishes signed out, failed requests and a successful retry offline", async t => {
@@ -307,4 +348,27 @@ test("the real context check distinguishes signed out, failed requests and a suc
   for (mode of ["offline", "outage", "blank", "expired", "verified"]) {
     assert.equal(await pool.checkSaved(), ["offline", "outage", "blank"].includes(mode) ? "unavailable" : mode);
   }
+});
+
+test("disconnected readers cannot accumulate unlimited unfinished browser jobs", async () => {
+  const child = new EventEmitter();
+  const requests = [];
+  child.send = message => { if (message.kind === "request") requests.push(message); };
+  const pool = new BrowserWorker("synthetic", 60000, () => {}, () => {}, () => child);
+  const calls = [];
+  for (let i = 0; i < 64; i++) {
+    const reader = pool.client();
+    calls.push(reader.execute("listLibrary", []));
+    reader.close();
+  }
+  const fresh = pool.client();
+  await assert.rejects(fresh.execute("listLibrary", []), /busy.*not started/i);
+  assert.equal(requests.length, 64);
+  child.emit("message", { kind: "reply", id: requests[0].id });
+  await calls.shift();
+  calls.push(fresh.execute("listLibrary", []));
+  assert.equal(requests.length, 65);
+  for (const { id } of requests.slice(1)) child.emit("message", { kind: "reply", id });
+  await Promise.all(calls);
+  pool.close();
 });

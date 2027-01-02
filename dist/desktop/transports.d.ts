@@ -12,9 +12,13 @@ interface LocalOptions {
     count?: (clients: number) => void;
 }
 export declare function serveLocal(options: LocalOptions): Promise<{
-    close: () => void;
-    disconnect: () => void;
-    address: string | import("node:net").AddressInfo | null | undefined;
+    close: () => Promise<void>;
+    changeAccount: (commit: () => Promise<void>) => Promise<void>;
+    address: {
+        address: string;
+        port: number;
+        family: string;
+    } | undefined;
 }>;
 export {};
 //# sourceMappingURL=transports.d.ts.map

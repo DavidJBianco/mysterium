@@ -1,3 +1,4 @@
+import ArtificiumDesktop
 import AppKit
 import SwiftUI
 
@@ -30,18 +31,25 @@ enum SessionStatus: String {
 @main
 #endif
 @MainActor
-final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
+final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
+    private static let checkServer = CommandLine.arguments.dropFirst().elementsEqual(["--check-server"])
+
     static func main() {
         let app = NSApplication.shared
         // Exercise the shipped executable without touching the user's lock,
         // preferences, Keychain or server. A duplicate launch must not count.
         let check = CommandLine.arguments.dropFirst().elementsEqual(["--check-startup"])
         let delegate: Companion
-        if check {
+        if check || checkServer {
             guard let home = ProcessInfo.processInfo.environment["HOME"],
                   home.hasPrefix("/tmp/mysterium-startup-"),
                   let settings = UserDefaults(suiteName: UUID().uuidString) else { exit(1) }
-            delegate = Companion(home: URL(fileURLWithPath: home), settings: settings)
+            var directory = URL(fileURLWithPath: home)
+            if checkServer {
+                directory.appendPathComponent("probe")
+                guard mkdir(directory.path, 0o700) == 0 else { exit(1) }
+            }
+            delegate = Companion(home: directory, settings: settings)
         } else {
             delegate = Companion()
         }
@@ -52,25 +60,92 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
 
     private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let menu = NSMenu()
+    private(set) var statusMenu: StatusMenu?
     var menuIcon: NSImage? { item.button?.image }
     private let settings: UserDefaults
-    private let root: URL
-    private let home: URL
+    private(set) var about: NSWindow?
+    @Published private(set) var destination = Destination.overview
+    @Published private(set) var appearance = Appearance.system
+    @Published private(set) var copyFeedback: String?
+    private var feedbackTask: Task<Void, Never>?
+    private let pasteboard: NSPasteboard
+    @Published private(set) var failureHint: String?
+
+    var connectionLabel: String {
+        clients == 1 ? "1 connection" : "\(clients) connections"
+    }
+
+    static func info(_ root: URL, _ key: String) -> String? {
+        Bundle(url: root.deletingLastPathComponent())?.object(forInfoDictionaryKey: key) as? String
+    }
+
+    static func version(_ root: URL) -> String { info(root, "MysteriumVersion") ?? "unknown" }
+
+    func setAppearance(_ value: Appearance) {
+        appearance = value
+        settings.set(value.rawValue, forKey: "appearance")
+        NSApp.appearance = value.native
+    }
+
+    static let dashboardSize = NSSize(width: 848, height: 560)
+    @Published var selectedClient = ClientTarget.codex
+    @Published var clientProject: URL?
+    @Published var inspection: ClientSetup.Review?
+    @Published var inspecting = false
+    var inspectionID = UUID()
+
+    func navigate(_ page: Destination) {
+        guard !needsKeychain else { return }
+        copyFeedback = nil
+        destination = page
+        refreshClient()
+    }
+
+    @objc func showClients() { navigate(.clients); showWindow() }
+    @objc func showSettings() { navigate(.settings); showWindow() }
+    @objc func showOverview() { navigate(.overview); showWindow() }
+    @objc func showHelp() { navigate(.help); showWindow() }
+
+    @objc func showAbout() {
+        if about == nil {
+            let panel = NSWindow(contentViewController: NSHostingController(rootView: About(root: root)))
+            panel.title = "About Mysterium"
+            panel.styleMask = [.titled, .closable]
+            panel.isReleasedWhenClosed = false
+            panel.isRestorable = false
+            panel.setContentSize(panel.contentView!.fittingSize)
+            panel.center()
+            panel.delegate = self
+            about = panel
+        }
+        #if !MENU_CHECK
+        NSApp.activate(ignoringOtherApps: true)
+        #endif
+        about?.makeKeyAndOrderFront(nil)
+    }
+
+    let root: URL
+    let home: URL
+    @Published var reviewingClient = false
 
     init(root: URL = Bundle.main.bundleURL.appendingPathComponent("Contents"),
          home: URL = FileManager.default.homeDirectoryForCurrentUser,
-         settings: UserDefaults = .standard) {
+         settings: UserDefaults = .standard, pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
         self.settings = settings
         self.root = root
         self.home = home
         super.init()
     }
-    @Published private var worker: Process?
-    private var input: FileHandle?
-    private var instance: Instance?
+    private let supervisor = ServerSupervisor()
+    #if MENU_CHECK
+    func pressStatusItem() { item.button?.performClick(nil) }
+    var checkedSupervisor: ServerSupervisor { supervisor }
+    #endif
+    private var eventBuffer = Data()
+    @Published private(set) var hasWorker = false
+    private var instance: ApplicationInstance?
     private(set) var window: NSWindow?
-    var hasWorker: Bool { worker != nil }
     @Published private(set) var showInDock = false
     private var restarting = false
     // The native app outlives worker restarts caused by changing HTTP settings.
@@ -82,6 +157,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     @Published private(set) var hasSavedSession = false
     @Published private(set) var running = false
     var busy: Bool { session.busy }
+    var changingServer: Bool { hasWorker && !running }
+    var canChangeServer: Bool { !needsKeychain && !busy && !changingServer }
     var signing: Bool { session == .signing }
     @Published private(set) var clients = 0
     @Published private(set) var active = false
@@ -101,14 +178,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         settings.set(minutes, forKey: "idleMinutes")
     }
 
-    @objc private func selectIdleTimeout(_ sender: NSMenuItem) {
-        setIdleMinutes(sender.tag)
-    }
-
     func claimInstance() -> Bool {
         if instance != nil { return true }
         do {
-            instance = try Instance(home: home) { [weak self] in self?.showWindow() }
+            instance = try claimMenu(home: home) { [weak self] in self?.showWindow() }
             return instance != nil
         } catch {
             _ = alert("Couldn’t open Mysterium", "Check permissions on ~/.config/mysterium/desktop and try again.")
@@ -117,6 +190,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Self.checkServer {
+            // The installed smoke test has a newly created, empty home, no UI
+            // actions, HTTP or Keychain, and no externally supplied startup data.
+            let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+            launchWorker(["key": key.base64EncodedString(), "idleMinutes": idleMinutes])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { exit(1) }
+            return
+        }
+        appearance = Appearance(rawValue: settings.string(forKey: "appearance") ?? "") ?? .system
+        if appearance != .system { NSApp.appearance = appearance.native }
         settings.register(defaults: ["port": 47831])
         port = settings.integer(forKey: "port")
         let savedIdle = settings.integer(forKey: "idleMinutes")
@@ -129,9 +212,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         item.button?.image = mark ?? NSImage(systemSymbolName: "book.closed", accessibilityDescription: "Mysterium")
         if showInDock { NSApp.setActivationPolicy(.regular) }
         item.button?.toolTip = "Mysterium"
-        menu.delegate = self
-        menu.autoenablesItems = false
-        item.menu = menu
+        if let button = item.button { statusMenu = StatusMenu(app: self, button: button) }
         signal(SIGPIPE, SIG_IGN)
         if CommandLine.arguments.dropFirst().elementsEqual(["--check-startup"]) {
             explainKeychain()
@@ -154,19 +235,21 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
 
     @objc func showWindow() {
+        guard !Self.checkServer else { return }
         if window == nil {
             let welcome = !settings.bool(forKey: "didExplainKeychain")
             let dashboard = Dashboard(companion: self, welcome: welcome)
             let host = NSHostingController(rootView: dashboard)
-            let panel = NSWindow(contentViewController: host)
+            let panel = CompanionWindow(contentViewController: host)
+            panel.owner = self
             panel.title = welcome ? "Welcome to Mysterium" : "Mysterium"
-            panel.styleMask = [.titled, .closable, .miniaturizable]
+            panel.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             panel.isReleasedWhenClosed = false
             panel.isRestorable = false
             panel.collectionBehavior = [.moveToActiveSpace]
             panel.delegate = self
             // Center the complete view before AppKit's first layout pass.
-            panel.setContentSize(host.view.fittingSize)
+            panel.setContentSize(needsKeychain ? NSSize(width: 492, height: 318) : Self.dashboardSize)
             panel.center()
             window = panel
         }
@@ -177,28 +260,47 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { window = nil }
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow else { return }
+        if closing === about { about = nil }
+        if closing === window {
+            window = nil
+            navigate(.overview)
+        }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
-        try? input?.close()
+        restarting = false
+        supervisor.stop()
     }
 
-    private func alert(_ title: String, _ message: String, confirm: String? = nil) -> Bool {
-        #if MENU_CHECK
-        fatalError("Unexpected alert: " + title)
-        #else
+    func alert(_ title: String, _ message: String, confirm: String? = nil, preview: NSView? = nil) -> Bool {
         let dialog = NSAlert()
+        dialog.icon = NSImage(contentsOf: root.appendingPathComponent("Resources/Mysterium.icns"))
         dialog.messageText = title
         dialog.informativeText = message
         dialog.addButton(withTitle: confirm ?? "OK")
-        if confirm != nil { dialog.addButton(withTitle: "Cancel") }
+        if let confirm {
+            dialog.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            if ["Remove", "Replace", "Sign Out", "Stop Server"].contains(confirm) {
+                dialog.buttons[0].hasDestructiveAction = true
+                dialog.buttons[0].keyEquivalent = ""
+                dialog.window.defaultButtonCell = nil
+            }
+        }
+        dialog.accessoryView = preview
+        #if MENU_CHECK
+        MenuCheck.inspectAlert?(dialog)
+        return MenuCheck.respond(title, message, confirm)
+        #else
         NSApp.activate(ignoringOtherApps: true)
         return dialog.runModal() == .alertFirstButtonReturn
         #endif
     }
 
     private func explainKeychain() {
+        destination = .overview
         needsKeychain = true
         state = "Waiting for Keychain access"
         showWindow()
@@ -215,7 +317,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
 
     private func startWorker(interactive: Bool) {
-        guard worker == nil else { return }
+        guard !hasWorker else { return }
         var config: [String: Any]
         do {
             config = ["key": try Keychain.secret("session-key", interactive: interactive), "idleMinutes": idleMinutes]
@@ -227,58 +329,85 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             if interactive { state = "Keychain unavailable · try again" }
             return
         }
+        if needsKeychain, let panel = window, panel.contentLayoutRect.width == 492 {
+            panel.setContentSize(Self.dashboardSize)
+            panel.center()
+        }
         needsKeychain = false
         settings.set(true, forKey: "didExplainKeychain")
-        do {
-            var message = try JSONSerialization.data(withJSONObject: config)
-            message.append(10)
-            let process = Process()
-            let commands = Pipe(), events = Pipe()
-            let resources = root.appendingPathComponent("Resources")
-            process.executableURL = root.appendingPathComponent("MacOS/node")
-            process.arguments = [resources.appendingPathComponent("dist/desktop/main.js").path]
-            process.currentDirectoryURL = resources
-            process.environment = [
-                "HOME": home.path,
-                "TMPDIR": NSTemporaryDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                "PLAYWRIGHT_BROWSERS_PATH": resources.appendingPathComponent("browsers").path
-            ]
-            process.standardInput = commands
-            process.standardOutput = events
-            process.terminationHandler = { [weak self] process in
-                DispatchQueue.main.async { self?.stopped(process) }
-            }
-            try process.run()
-            worker = process
-            state = "Starting…"
-            input = commands.fileHandleForWriting
-            Task { [weak self] in
-                do {
-                    for try await event in events.fileHandleForReading.bytes.lines {
-                        guard self?.worker === process else { return }
-                        self?.receive(event)
-                    }
-                } catch { return }
-            }
-            try input?.write(contentsOf: message)
-        } catch {
-            try? input?.close()
-            state = "Start failed"
-            _ = alert("Couldn’t start Mysterium", "Check Keychain access and folder permissions, then try starting the server again.")
-        }
+        launchWorker(config)
     }
 
-    private func stopped(_ process: Process) {
-        guard process === worker else { return }
-        worker = nil
-        input = nil
-        running = false
-        hasSavedSession = false
-        active = false
-        clients = 0
-        session = .unchecked
-        state = process.terminationStatus == 0 ? "Stopped" : "Start failed · check port and permissions"
-        if restarting { restarting = false; start() }
+    private func launchWorker(_ config: [String: Any]) {
+        guard var startup = try? JSONSerialization.data(withJSONObject: config) else {
+            state = "Start failed"
+            return
+        }
+        startup.append(10)
+        let resources = root.appendingPathComponent("Resources")
+        eventBuffer.removeAll()
+        supervisor.onChange = { [weak self] state in self?.workerChanged(state) }
+        supervisor.onOutput = { [weak self] id, data in
+            guard let self, self.supervisor.generation == id else { return }
+            self.eventBuffer.append(data)
+            while let end = self.eventBuffer.firstIndex(of: 10) {
+                let line = String(decoding: self.eventBuffer[..<end], as: UTF8.self)
+                self.eventBuffer.removeSubrange(...end)
+                self.receive(line)
+            }
+            if self.eventBuffer.count > 4096 { self.supervisor.stop() }
+        }
+        supervisor.start(executable: root.appendingPathComponent("MacOS/node"),
+                         arguments: [resources.appendingPathComponent("dist/desktop/main.js").path],
+                         directory: resources,
+                         environment: [
+                            "HOME": home.path, "TMPDIR": NSTemporaryDirectory(),
+                            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                            "PLAYWRIGHT_BROWSERS_PATH": resources.appendingPathComponent("browsers").path
+                         ], ready: Data("ready\n".utf8), startup: startup)
+    }
+
+    private func workerChanged(_ next: ServerSupervisor.State) {
+        switch next {
+        case .starting:
+            failureHint = nil
+            hasWorker = true
+            state = "Starting…"
+        case .ready:
+            receive("ready")
+        case .stopping, .failing:
+            state = "Stopping…"
+            running = false
+        case .stopped, .failed:
+            if Self.checkServer { exit(next == .stopped ? 0 : 1) }
+            hasWorker = false
+            running = false
+            hasSavedSession = false
+            active = false
+            clients = 0
+            session = .unchecked
+            if next == .stopped {
+                state = "Stopped"
+                failureHint = nil
+            } else {
+                switch supervisor.failure {
+                case .launch, .configuration:
+                    state = "Start failed"
+                    failureHint = "Check the app installation and folder permissions, then start the server again."
+                case .timeout:
+                    state = "Start timed out"
+                    failureHint = "Try starting the server again. If it keeps timing out, quit and reopen Mysterium."
+                case .control, .readiness:
+                    state = "Server unavailable"
+                    failureHint = "Restart the server and reconnect your AI clients."
+                default:
+                    state = state == "Running" ? "Server interrupted" : "Start failed"
+                    failureHint = http ? "Check that the local port is available in Settings, then restart the server." :
+                        "Check folder permissions and restart the server. Reconnect your AI clients afterward."
+                }
+            }
+            if restarting { restarting = false; start() }
+        }
     }
 
     private func checked(_ result: SessionStatus) {
@@ -288,6 +417,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
 
     func receive(_ event: String) {
+        if Self.checkServer && event == "missing", running, let pid = supervisor.pid {
+            print("Ready \(pid)")
+            fflush(stdout)
+            DispatchQueue.global().async {
+                _ = readLine()
+                DispatchQueue.main.async { self.stop() }
+            }
+        }
+        let previousSession = session
         switch event {
         case "ready": running = true; state = "Running"
         case "active": active = true
@@ -311,78 +449,23 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         case "failed": session = .failed
         case "forgetFailed": session = .signOutFailed
         default:
-            if event.hasPrefix("clients ") { clients = Int(event.dropFirst(8)) ?? 0 }
+            if event.hasPrefix("clients "), let count = Int(event.dropFirst(8)), count >= 0 { clients = count }
         }
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        menu.removeAllItems()
-        func add(_ title: String, _ action: Selector? = nil, _ enabled: Bool = true) {
-            let row = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            row.target = self
-            row.isEnabled = action != nil && enabled
-        }
-        add("Open Mysterium…", #selector(showWindow))
-        menu.addItem(.separator())
-        add("Mysterium · " + state)
-        if needsKeychain {
-            menu.addItem(.separator())
-            add("Quit Mysterium", #selector(quit))
-            return
-        }
-        if running {
-            add("\(clients) clients · Browser " + (active ? "active" : "idle"))
-            add(session.rawValue)
-            menu.addItem(.separator())
-            if session.offersSignIn || signing {
-                add(signing ? "Finish Sign-In" : "Sign In to D&D Beyond…", #selector(login))
-            }
-            if hasSavedSession {
-                add(session == .unavailable ? "Retry Verification" : "Verify Session", #selector(verify), !busy)
-                add("Sign Out…", #selector(signOut), !busy)
+        if previousSession != session {
+            if window?.isVisible == true, let window {
+                NSAccessibility.post(element: window, notification: .announcementRequested,
+                                     userInfo: [.announcement: session.rawValue, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
             }
         }
-        menu.addItem(.separator())
-        add("Copy Codex / ChatGPT Configuration", #selector(codex))
-        add("Copy Claude Desktop Configuration", #selector(claude))
-        add("Streamable HTTP", #selector(toggleHTTP), !busy)
-        menu.items.last?.state = http ? .on : .off
-        if http {
-            add("Copy HTTP URL · \(port)", #selector(copyURL))
-            add("Copy Bearer Token", #selector(copyToken))
-            add("Rotate Bearer Token…", #selector(rotate), !busy)
-            add("Change Port…", #selector(changePort), !busy)
-        }
-        menu.addItem(.separator())
-        let timeout = menu.addItem(withTitle: "Browser Idle Timeout", action: nil, keyEquivalent: "")
-        let choices = NSMenu()
-        for minutes in Self.idleChoices {
-            let option = choices.addItem(withTitle: Self.idleLabel(minutes), action: #selector(selectIdleTimeout(_:)), keyEquivalent: "")
-            option.tag = minutes
-            option.target = self
-            option.state = idleMinutes == minutes ? .on : .off
-        }
-        timeout.submenu = choices
-        add("Show in Dock", #selector(toggleDock))
-        menu.items.last?.state = showInDock ? .on : .off
-        if worker == nil { add("Start Server", #selector(start)) }
-        else { add("Stop Server", #selector(stop)) }
-        add("Quit Mysterium", #selector(quit))
     }
 
     @discardableResult
     private func send(_ command: String) -> Bool {
-        guard let input else { return false }
-        do {
-            try input.write(contentsOf: Data((command + "\n").utf8))
-            return true
-        } catch {
-            state = "Connection lost"
-            return false
-        }
+        guard let id = supervisor.generation else { return false }
+        return supervisor.send(Data((command + "\n").utf8), generation: id)
     }
     @objc func login() {
-        if signing { send("finish"); return }
+        if signing && running { send("finish"); return }
         guard running && session.offersSignIn else { return }
         let chrome = LoginBrowser.installedChrome(home: home)
         let dialog = NSAlert()
@@ -426,18 +509,29 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             settings.set(show, forKey: "showInDock")
         }
     }
-    @objc func stop() { try? input?.close() }
+    // Explicit stops ask first. Internal restarts and shutdown already have
+    // their own sequencing and must never wait on a modal confirmation.
+    @objc func requestStop() {
+        guard running, canChangeServer, let generation = supervisor.generation else { return }
+        guard alert("Stop the server?", "This disconnects your AI clients and closes their browsers. Your saved sign-in stays on this Mac.",
+                    confirm: "Stop Server"), supervisor.generation == generation else { return }
+        stop()
+    }
+
+    @objc func stop() { if canChangeServer { supervisor.stop() } }
     @objc func quit() { NSApp.terminate(nil) }
     private func restart() {
-        if worker == nil { start() }
+        if !hasWorker { start() }
         else { restarting = true; stop() }
     }
     @objc func toggleHTTP() {
+        guard canChangeServer else { return }
         http.toggle()
         settings.set(http, forKey: "http")
         restart()
     }
     @objc func changePort() {
+        guard canChangeServer else { return }
         let dialog = NSAlert()
         dialog.messageText = "Local HTTP port"
         dialog.informativeText = "Choose a port from 1024 to 65535. Changing it restarts the server."
@@ -447,39 +541,113 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         dialog.addButton(withTitle: "Save")
         dialog.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
-        guard dialog.runModal() == .alertFirstButtonReturn, let value = Int(field.stringValue),
-              (1024...65535).contains(value) else { return }
+        dialog.window.initialFirstResponder = field
+        while dialog.runModal() == .alertFirstButtonReturn {
+            if let value = Self.validPort(field.stringValue) {
+                if value != port { setPort(value) }
+                return
+            }
+            dialog.messageText = "Enter a port from 1024 to 65535"
+            field.selectText(nil)
+        }
+    }
+
+    static func validPort(_ text: String) -> Int? {
+        guard let value = Int(text), (1024...65535).contains(value) else { return nil }
+        return value
+    }
+
+    func setPort(_ value: Int) {
+        guard canChangeServer, (1024...65535).contains(value) else { return }
         port = value
         settings.set(value, forKey: "port")
         restart()
     }
 
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    @discardableResult
+    private func copy(_ text: String, secret: Bool = false) -> Bool {
+        pasteboard.clearContents()
+        guard pasteboard.setString(text, forType: .string) else {
+            _ = alert("Couldn’t copy", "Check clipboard access and try again.")
+            return false
+        }
+        feedbackTask?.cancel()
+        copyFeedback = secret ? "Token copied. Cleared in one minute if unchanged." : "Copied to clipboard."
+        feedbackTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { self?.copyFeedback = nil }
+        }
+        return true
     }
+    func copyConfiguration(_ value: String) -> Bool { copy(value) }
+
     var appPath: String { root.deletingLastPathComponent().path }
-    private var command: String {
-        let path = root.appendingPathComponent("MacOS/mysterium").path
-        return String(decoding: try! JSONEncoder().encode(path), as: UTF8.self).replacingOccurrences(of: "\\/", with: "/")
+    var relay: URL { root.appendingPathComponent("MacOS/mysterium") }
+    func registration() throws -> ServerRegistration {
+        try ServerRegistration(command: relay.path, args: [])
     }
-    @objc func codex() { copy("[mcp_servers.mysterium]\ncommand = \(command)\n") }
-    @objc func claude() { copy("{\"mcpServers\":{\"mysterium\":{\"command\":\(command),\"args\":[]}}}") }
-    @objc func copyURL() { copy("http://127.0.0.1:\(port)/mcp") }
+
+    private func copyRegistration(_ client: ClientTarget) {
+        guard let text = snippet(for: client) else {
+            _ = alert("Couldn’t copy settings", "Check the app’s installation path.")
+            return
+        }
+        copy(text)
+    }
+
+    @objc func codex() { copyRegistration(.codex) }
+    @objc func claude() { copyRegistration(.desktop) }
+    var httpURL: String { "http://127.0.0.1:\(port)/mcp" }
+    @objc func copyURL() { copy(httpURL) }
+
+    func clearToken(revision: Int) {
+        if pasteboard.changeCount == revision { pasteboard.clearContents() }
+    }
     @objc func copyToken() {
         do {
-            copy(try Keychain.secret("http-token"))
-            let revision = NSPasteboard.general.changeCount
-            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-                if NSPasteboard.general.changeCount == revision { NSPasteboard.general.clearContents() }
-            }
+            guard copy(try Keychain.secret("http-token"), secret: true) else { return }
+            let revision = pasteboard.changeCount
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.clearToken(revision: revision) }
         }
         catch { _ = alert("Token unavailable", "Check Keychain access.") }
     }
     @objc func rotate() {
+        guard canChangeServer else { return }
         if alert("Replace the HTTP token?", "The server will restart. Update your HTTP clients with the new token.", confirm: "Replace") {
             do { _ = try Keychain.secret("http-token", rotate: true); restart() }
             catch { _ = alert("Couldn’t rotate token", "Check Keychain access.") }
         }
+    }
+}
+
+
+// Menu bar apps have no main menu to dispatch these equivalents. Keep them
+// local to the dashboard, including when the sidebar collapses into a menu.
+final class CompanionWindow: NSWindow {
+    weak var owner: Companion?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let owner, attachedSheet == nil, NSApp.modalWindow == nil else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if flags == .command && event.charactersIgnoringModifiers == "w" {
+            performClose(nil)
+            return true
+        }
+        if !owner.needsKeychain {
+            if flags.isEmpty && event.keyCode == 53 && owner.destination != .overview {
+                owner.navigate(.overview)
+                return true
+            }
+            if flags == .command, let key = event.charactersIgnoringModifiers {
+                if key == "," { owner.navigate(.settings); return true }
+                if let index = Int(key), (1...Destination.allCases.count).contains(index) {
+                    owner.navigate(Destination.allCases[index - 1])
+                    return true
+                }
+            }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

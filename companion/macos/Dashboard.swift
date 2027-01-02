@@ -1,192 +1,281 @@
+import ArtificiumUI
 import SwiftUI
+
+enum Destination: String, CaseIterable {
+    case overview = "Overview"
+    case settings = "Settings"
+    case clients = "AI Clients"
+    case help = "Help"
+
+    var icon: String {
+        switch self {
+        case .overview: "rectangle.grid.2x2"
+        case .clients: "bubble.left.and.bubble.right"
+        case .settings: "gearshape"
+        case .help: "questionmark.circle"
+        }
+    }
+}
+
+enum Appearance: String, CaseIterable {
+    case system = "System", light = "Light", dark = "Dark"
+
+    var native: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+struct BrandHeader: View {
+    let root: URL
+    var subtitle: String?
+    var body: some View {
+        HStack(spacing: 12) {
+            CompanionHeader(title: "Mysterium", subtitle: subtitle,
+                            icon: Image(nsImage: NSImage(contentsOf: root.appendingPathComponent("Resources/Mysterium.svg"))
+                                        ?? NSApp.applicationIconImage),
+                            style: .prominent)
+            Spacer(minLength: 0)
+            Image(systemName: "sparkle").foregroundStyle(Color.yellow).accessibilityHidden(true)
+        }
+        .foregroundStyle(Color(red: 1, green: 0.94, blue: 0.76), Color.white)
+        .padding(.horizontal, 24).padding(.vertical, 16)
+        .background(LinearGradient(colors: [Color(red: 0.10, green: 0.07, blue: 0.21),
+                                            Color(red: 0.31, green: 0.16, blue: 0.55)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+}
 
 struct Dashboard: View {
     @ObservedObject var companion: Companion
     let welcome: Bool
-    @State private var copied = ""
+    @Environment(\.colorScheme) private var scheme
 
-    private var sessionHint: String {
-        switch companion.session {
-        case .signing:
-            return "If the page stays blank, press ⌘R in the browser. After signing in, leave it open and choose Finish Sign-In here within five minutes."
-        case .verified:
-            return "You’re signed in to D&D Beyond on this Mac."
-        case .saved:
-            return "Your session is saved on this Mac. Choose Verify Session in Settings to check it."
-        case .unavailable:
-            return "Your saved session is still here. Check your connection and try again."
-        case .expired:
-            return "Sign in again, then reconnect your AI client and retry your request."
-        case .signOutFailed:
-            return "Mysterium couldn’t remove the saved session. Try signing out again."
-        case .missing, .failed:
-            return "Complete the login in your browser. Keep it open, then return here and choose Finish Sign-In."
-        default:
-            return companion.running ? companion.session.rawValue : companion.state
-        }
+    private let accent = Color(red: 0.36, green: 0.19, blue: 0.64)
+    private var ink: Color { scheme == .dark ? Color(red: 0.80, green: 0.70, blue: 1) : accent }
+    private var page: Destination { companion.destination }
+    private var banner: some View {
+        BrandHeader(root: companion.root, subtitle: "Connect your AI client to D&D Beyond.")
+    }
+    private var closingHint: some View {
+        Label("Closing the window keeps Mysterium in the menu bar.", systemImage: "menubar.rectangle")
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable().frame(width: 84, height: 84).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(welcome ? "Welcome to Mysterium" : "Mysterium")
-                        .font(.custom("Baskerville-SemiBold", size: 29))
-                        .foregroundStyle(Color(red: 1, green: 0.94, blue: 0.76))
-                    Text("Connect your AI client to your D&D Beyond library.")
-                        .foregroundStyle(.white)
-                    if let version = Bundle.main.object(forInfoDictionaryKey: "MysteriumVersion") as? String {
-                        Text(verbatim: version).font(.caption.monospacedDigit()).foregroundStyle(.white)
+        GeometryReader { geometry in
+            if companion.needsKeychain {
+                VStack(spacing: 0) {
+                    banner
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) { keychain }.padding(20)
                     }
                 }
-                Spacer()
-            }
-            .padding(.horizontal, 20).padding(.vertical, 10)
-            .background(LinearGradient(colors: [Color(red: 0.10, green: 0.07, blue: 0.21),
-                                                Color(red: 0.29, green: 0.16, blue: 0.50)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-
-            VStack(alignment: .leading, spacing: 18) {
-                if companion.needsKeychain {
-                    Label("Protect your saved sign-in", systemImage: "key.fill")
-                        .font(.title3.bold())
-                    Text("Mysterium uses macOS Keychain to protect your D&D Beyond session on this Mac. When you continue, macOS may ask for your Mac password.")
-                    Text("You’ll sign in to D&D Beyond separately in a temporary browser window.")
-                        .foregroundStyle(.secondary)
-                    HStack {
-                        if companion.state.hasPrefix("Keychain unavailable") {
-                            Text(companion.state).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Quit", action: companion.quit)
-                        Button("Continue", action: companion.continueSetup).buttonStyle(.borderedProminent)
-                    }
-                } else {
-                    section("1", companion.session.offersSignIn || companion.signing ? "Sign in to D&D Beyond" : "D&D Beyond account") {
-                        Text(sessionHint).foregroundStyle(.secondary)
-                        if companion.running {
-                            HStack(spacing: 12) {
-                                if companion.session == .unavailable {
-                                    Button("Retry", action: companion.verify).buttonStyle(.borderedProminent)
-                                } else if companion.session.offersSignOut {
-                                    Button("Sign Out…", action: companion.signOut)
-                                } else if companion.session.offersSignIn || companion.signing {
-                                    Button(companion.signing ? "Finish Sign-In" : "Sign In…", action: companion.login)
-                                        .buttonStyle(.borderedProminent)
-                                }
-                                if !companion.busy && companion.session != .unchecked {
-                                    if companion.session == .verified {
-                                        Label(companion.session.rawValue, systemImage: "checkmark.circle.fill")
-                                            .foregroundStyle(.green).font(.callout)
-                                    } else {
-                                        Text(companion.session.rawValue).font(.callout)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Divider()
-                    section("2", "Connect your AI client") {
-                        Text("Copy the stdio configuration into your client’s MCP settings, then restart the client.")
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            copyButton("Codex / ChatGPT", companion.codex)
-                            copyButton("Claude Desktop", companion.claude)
-                        }
-                        Toggle("Streamable HTTP on this Mac", isOn: Binding(
-                            get: { companion.http }, set: { _ in companion.toggleHTTP() }))
-                            .disabled(companion.busy).help("Changing this setting restarts the server.")
-                        if companion.http {
-                            HStack {
-                                Text("127.0.0.1:\(companion.port)/mcp").font(.system(.callout, design: .monospaced))
-                                Button("Copy URL", action: companion.copyURL)
-                                Button("Copy Token", action: companion.copyToken)
-                            }
-                        }
-                    }
-                    Divider()
-                    HStack {
-                        Circle().fill(companion.running ? Color.green : Color.orange).frame(width: 8, height: 8)
-                        Text(companion.state).fontWeight(.medium)
-                        if companion.running {
-                            Text("·  \(companion.clients) \(companion.clients == 1 ? "client" : "clients")  ·  Browser \(companion.active ? "active" : "idle")")
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        settings
-                    }
-                    .help(companion.appPath)
-                    HStack {
-                        Label("Closing this window keeps Mysterium in the menu bar.", systemImage: "menubar.rectangle")
-                            .font(.callout).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Done") { companion.window?.close() }.keyboardShortcut("w")
-                    }
-                }
-            }
-            .padding(24)
-        }
-        .frame(width: 536)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func section<Content: View>(_ number: String, _ title: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(number).font(.headline).frame(width: 23, height: 23)
-                .background(Color.purple.opacity(0.16), in: Circle()).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 9) {
-                Text(title).font(.title3.bold())
-                content()
-            }
-        }
-    }
-
-    private func copyButton(_ name: String, _ action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-            copied = name
-        } label: {
-            Label(copied == name ? "Copied \(name)" : name, systemImage: copied == name ? "checkmark" : "doc.on.doc")
-        }
-        .help("Copy \(name) configuration")
-        .task(id: copied) {
-            guard copied == name else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copied = "" }
-        }
-    }
-
-    private var settings: some View {
-        Menu {
-            if companion.running && companion.hasSavedSession {
-                Button("Verify Session", action: companion.verify).disabled(companion.busy)
-                Button("Sign Out…", action: companion.signOut).disabled(companion.busy)
-            }
-            if companion.http {
-                Button("Change Port…", action: companion.changePort).disabled(companion.busy)
-                Button("Rotate Bearer Token…", action: companion.rotate).disabled(companion.busy)
-            }
-            Divider()
-            Picker("Browser Idle Timeout", selection: Binding(
-                get: { companion.idleMinutes }, set: companion.setIdleMinutes)) {
-                ForEach(Companion.idleChoices, id: \.self) { minutes in
-                    Text(Companion.idleLabel(minutes)).tag(minutes)
-                }
-            }
-            .pickerStyle(.menu)
-            Toggle("Show in Dock", isOn: Binding(get: { companion.showInDock }, set: { _ in companion.toggleDock() }))
-            if companion.hasWorker {
-                Button("Stop Server", action: companion.stop)
             } else {
-                Button("Start Server", action: companion.start)
+                let compact = geometry.size.width < 680
+                HStack(spacing: 0) {
+                    if !compact {
+                        sidebar
+                        Divider()
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        if page == .overview { banner }
+                        pageHeader(compact: compact)
+                            .padding(.horizontal, compact ? 16 : 24).padding(.vertical, 16)
+                        if page != .overview { Divider() }
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 16) {
+                                switch page {
+                                case .overview: status
+                                case .clients: ClientPanel(companion: companion)
+                                case .settings: Preferences(companion: companion)
+                                case .help: CompanionHelp(companion: companion)
+                                }
+                                if compact && page == .overview { closingHint }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, compact ? 16 : 24)
+                            .padding(.top, page == .overview ? 0 : 16).padding(.bottom, 24)
+                        }.id(page)
+                    }
+                }
             }
-            Button("Quit Mysterium", action: companion.quit).keyboardShortcut("q")
-        } label: {
-            Label("Settings", systemImage: "gearshape")
         }
-        .fixedSize()
+        .background(Color(nsColor: .windowBackgroundColor))
+        .tint(accent)
+        .frame(minWidth: 390, minHeight: companion.needsKeychain ? 300 : 360)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 4) {
+                ForEach(Destination.allCases, id: \.self) { item in
+                    Button { companion.navigate(item) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.icon).foregroundStyle(item == page ? Color.white : ink)
+                                .frame(width: 20).accessibilityHidden(true)
+                            Text(item.rawValue).fontWeight(item == page ? .semibold : .regular)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(10)
+                        .foregroundStyle(item == page ? Color.white : Color.primary)
+                        .background(item == page ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(item == page ? .isSelected : [])
+                }
+            }.padding(.horizontal, 12)
+            Spacer(minLength: 0)
+            if page == .overview {
+                closingHint.padding(.horizontal, 16)
+            } else {
+                CompanionHeader(title: "Mysterium", icon: Image(nsImage:
+                    NSImage(contentsOf: companion.root.appendingPathComponent("Resources/Mysterium.svg"))
+                        ?? NSApp.applicationIconImage), style: .compact)
+                    .padding(16)
+            }
+        }.padding(.vertical, 16).frame(width: 204).background(.primary.opacity(0.035))
+    }
+
+    private func pageHeader(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if compact {
+                    Menu {
+                        ForEach(Destination.allCases, id: \.self) { item in
+                            Button { companion.navigate(item) } label: { Label(item.rawValue, systemImage: item.icon) }
+                        }
+                        Divider()
+                        Button("About Mysterium", action: companion.showAbout)
+                    } label: {
+                        Image(systemName: "sidebar.left")
+                    }.fixedSize().accessibilityLabel("Navigate").help("Choose a page")
+                }
+                Text(page.rawValue).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if companion.busy || companion.changingServer { ProgressView().controlSize(.small) }
+                if companion.hasWorker {
+                    Button("Stop Server", action: companion.requestStop).disabled(!companion.canChangeServer)
+                } else {
+                    Button("Start Server", action: companion.start)
+                }
+            }
+            if page != .overview {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) { indicators }
+                    VStack(alignment: .leading, spacing: 4) { indicators }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var indicators: some View {
+        let ready = scheme == .dark ? Color.mint : Color(red: 0, green: 0.41, blue: 0.20)
+        Label(companion.running ? "Server running" : "Server · " + companion.state,
+              systemImage: companion.running ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(companion.running ? ready : Color.primary)
+        Label(companion.session.rawValue, systemImage: companion.session == .verified ? "checkmark.circle.fill" :
+                companion.busy ? "clock" : companion.session.offersSignIn || companion.session == .unchecked ? "circle" : "exclamationmark.triangle")
+            .foregroundStyle(companion.session == .verified ? ready : Color.primary)
+    }
+
+    @ViewBuilder private var keychain: some View {
+        Label("Protect your saved sign-in", systemImage: "key.fill")
+            .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        Text("Mysterium uses macOS Keychain to protect your D&D Beyond session on this Mac. When you continue, macOS may ask for your Mac password.")
+        Text("You’ll sign in to D&D Beyond separately in a temporary browser window.")
+        if companion.state.hasPrefix("Keychain unavailable") {
+            Label("Unlock your keychain and try again. Your saved sign-in is unchanged.", systemImage: "exclamationmark.triangle")
+        }
+        HStack {
+            Button("Quit", action: companion.quit).keyboardShortcut("q")
+            Spacer()
+            Button("Continue", action: companion.continueSetup)
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private var sessionTone: StatusTone {
+        if companion.busy { return .working }
+        switch companion.session {
+        case .verified: return .ready
+        case .failed, .signOutFailed: return .error
+        case .expired, .unavailable: return .warning
+        default: return .neutral
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CompanionStatusRow(title: "Server", value: companion.state,
+                               tone: companion.running ? .ready : companion.hasWorker ? .working :
+                                companion.failureHint == nil ? .neutral : .error)
+            Divider()
+            CompanionStatusRow(title: "D&D Beyond", value: companion.session.rawValue, tone: sessionTone)
+            Divider()
+            CompanionStatusRow(title: "AI Clients", value: companion.connectionLabel, tone: .neutral,
+                               detail: "Current connections only. Configured clients can be idle.")
+        }.quietGroup()
+        if !companion.hasWorker {
+            Text(companion.failureHint ?? "Start the server to use Mysterium with your AI clients.")
+        } else if companion.running {
+            sessionActions
+            if companion.hasSavedSession && !companion.busy {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { accountActions }
+                    VStack(alignment: .leading, spacing: 12) { accountActions }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var accountActions: some View {
+        if companion.session != .unavailable { Button("Verify Session", action: companion.verify) }
+        if companion.session != .signOutFailed { Button("Sign Out…", action: companion.signOut) }
+    }
+
+    @ViewBuilder private var sessionActions: some View {
+        switch companion.session {
+        case .signing:
+            Text("Finish in the browser").font(.title3.bold())
+            Text("Keep the browser open after signing in. Choose Finish Sign-In here within five minutes. If the page stays blank, press ⌘R in the browser.")
+            Button("Finish Sign-In", action: companion.login).buttonStyle(.borderedProminent)
+        case .missing, .failed, .expired:
+            Text(companion.session == .missing ? "Get started" : "Sign in again").font(.title3.bold())
+            Text(companion.session == .expired ? "Sign in again, then reconnect your AI client and retry your request." :
+                    companion.session == .failed ? "Try again with a new temporary browser window. Reconnect your AI client after signing in." :
+                    "Sign in using a temporary browser window. Leave it open and return here to finish.")
+            Button("Sign In to D&D Beyond…", action: companion.login).buttonStyle(.borderedProminent)
+        case .unavailable:
+            Text("Your saved session is still here. Check your connection and try again.")
+            Button("Retry Verification", action: companion.verify).buttonStyle(.borderedProminent)
+        case .signOutFailed:
+            Text("Check folder permissions, then try signing out again. Reconnect any interrupted clients.")
+            Button("Retry Sign Out…", action: companion.signOut)
+        case .verified:
+            Text(welcome ? "Connect an AI client" : "Use your D&D Beyond content").font(.title3.bold())
+            Text(welcome ? "Open AI Clients to review settings, then restart your client to use Mysterium." :
+                "Ask your AI client which sourcebooks you can access. Keep Mysterium running while you use it.")
+        default: EmptyView()
+        }
+    }
+}
+
+extension View {
+    func quietGroup() -> some View {
+        modifier(QuietGroup())
+    }
+}
+
+
+private struct QuietGroup: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(scheme == .dark ? 0.07 : 0.045), in: RoundedRectangle(cornerRadius: 12))
     }
 }
